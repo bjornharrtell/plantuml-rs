@@ -77,6 +77,15 @@ impl Solver {
         }
     }
 
+    /// Sets the start even earlier than the one already known (`forceStart`).
+    pub fn force_start(&mut self, start: TimePoint) {
+        self.values.retain(|(a, _)| *a != Attr::Start);
+        self.values.push((Attr::Start, PVal::Time(start)));
+        if self.values.len() > 2 {
+            self.values.remove(0);
+        }
+    }
+
     pub fn get(&self, attr: Attr) -> Option<PVal> {
         self.values
             .iter()

@@ -149,12 +149,13 @@ impl WbsDiagram {
 
     /// Depth given by the stars (or other markers) of a line (`getSmartLevel`).
     pub fn get_smart_level(&mut self, marker: &str) -> Result<i32, String> {
+        // tabs are replaced before the first marker is kept, or a tab indented first item never matches the others
+        let marker = marker.replace('\t', " ");
         if self.nodes.is_empty() {
-            self.first = Some(marker.to_string());
+            self.first = Some(marker);
             return Ok(0);
         }
         let first = self.first.clone().unwrap_or_default();
-        let marker = marker.replace('\t', " ");
         let len = marker.chars().count() as i32;
         let first_len = first.chars().count() as i32;
         if !marker.contains(' ') {

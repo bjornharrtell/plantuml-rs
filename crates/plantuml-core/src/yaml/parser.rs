@@ -474,7 +474,13 @@ pub fn parse_yaml(lines: &[String]) -> Result<Option<JsonValue>, String> {
             }
             LineType::NoKeyOnlyText => return Err("YamlLineType.NO_KEY_ONLY_TEXT".into()),
             LineType::PlainDash => {
-                b.on_list_item_plain_dash()?;
+                if peek_next(lines, pos).is_none_or(|n| n.list_item || n.indent < line.indent) {
+                    // nothing under the dash: an empty item, as `key:` alone is an empty value
+                    b.adjust_indentation(line.indent + 1)?;
+                    b.on_list_item_only_value("")?;
+                } else {
+                    b.on_list_item_plain_dash()?;
+                }
                 pos += 1;
                 continue;
             }
@@ -483,7 +489,13 @@ pub fn parse_yaml(lines: &[String]) -> Result<Option<JsonValue>, String> {
         b.adjust_indentation(line.indent)?;
         if line.list_item {
             match line.kind {
-                LineType::KeyOnly => b.on_list_item_only_key(&line.key)?,
+                LineType::KeyOnly => {
+                    if peek_next(lines, pos).is_none_or(|n| n.indent <= line.indent) {
+                        b.on_list_item_key_and_value(&line.key, "")?;
+                    } else {
+                        b.on_list_item_only_key(&line.key)?;
+                    }
+                }
                 LineType::PlainElementList => b.on_list_item_only_value(&line.value)?,
                 LineType::KeyAndValue => b.on_list_item_key_and_value(&line.key, &line.value)?,
                 LineType::KeyAndFlowSequence => {

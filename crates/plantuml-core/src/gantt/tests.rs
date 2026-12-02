@@ -100,3 +100,9 @@ fn errors() {
     );
     assert!(render("@startgantt\n[T] lasts 3 days\n[T] starts 2020-01-01\n@endgantt\n").is_err());
 }
+
+#[test]
+fn milestone_happens_alone_after_a_task() {
+    let svg = gantt("[Build] requires 3 days\nthen [Done] happens");
+    assert!(svg.contains(">Done</text>"));
+}

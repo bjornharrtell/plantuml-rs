@@ -850,6 +850,16 @@ impl GanttDiagram {
             .sum()
     }
 
+    /// True when a constraint makes the start of the task follow the end of another one (`then`,
+    /// `starts at [X]'s end`).
+    pub fn is_start_after_end_of_another(&self, id: TaskId) -> bool {
+        self.constraints.iter().any(|c| {
+            c.dest.moment == Moment::Task(id)
+                && c.dest.attribute == Attr::Start
+                && c.source.attribute == Attr::End
+        })
+    }
+
     pub fn constraints_for_task(&self, id: TaskId) -> Vec<&GanttConstraint> {
         self.constraints.iter().filter(|c| c.is_on(id)).collect()
     }

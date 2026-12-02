@@ -286,12 +286,12 @@ impl MindMapDiagram {
 
     /// Depth given by the stars (or other markers) of a line (`getSmartLevel`).
     pub fn get_smart_level(&mut self, marker: &str) -> Result<i32, String> {
-        let first = self.first.get_or_insert_with(|| marker.to_string()).clone();
-        let mut marker = marker.to_string();
+        // tabs are replaced before the first marker is kept, or a tab indented first item never matches the others
+        let mut marker = marker.replace('\t', " ");
+        let first = self.first.get_or_insert_with(|| marker.clone()).clone();
         if marker.ends_with("**") {
-            marker = marker.replace('\t', " ").trim().to_string();
+            marker = marker.trim().to_string();
         }
-        let marker = marker.replace('\t', " ");
         let len = marker.chars().count() as i32;
         let first_len = first.chars().count() as i32;
         if !marker.contains(' ') {

@@ -579,7 +579,13 @@ fn rankdir<D: HasBase + 'static>() -> Cmd<D> {
         IRegex::end(),
     ]);
     Box::new(SingleLineCommand::new(r, |d: &mut D, _, arg, _| {
-        let direction = arg.get("DIRECTION", 0).unwrap_or("").to_uppercase();
+        // the words may be separated by a tab or a non-breaking space too, as `%s` accepts them
+        let words: Vec<&str> = arg
+            .get("DIRECTION", 0)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        let direction = words.join(" ").to_uppercase();
         d.base_mut().skin_param.rankdir = if direction == "LEFT TO RIGHT" {
             crate::skin::Rankdir::LeftToRight
         } else {

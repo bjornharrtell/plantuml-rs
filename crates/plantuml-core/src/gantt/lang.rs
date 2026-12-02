@@ -268,6 +268,7 @@ pub enum Comp {
     Deleted,
     Duration,
     FromTo,
+    HappensAlone,
     InColors,
     InColors2,
     InColorsFromTo,
@@ -440,6 +441,7 @@ impl Comp {
             }
             Comp::DayOfWeek => ub::named("COMPLEMENT", &dow_ub()),
             Comp::Deleted => leaf("deleted"),
+            Comp::HappensAlone => leaf("s 〇*〴s 〒$"),
             Comp::Duration => {
                 let one = |p: &str| {
                     ub::concat(&[
@@ -589,7 +591,7 @@ impl Comp {
                 bad()
             }
             Comp::DayOfWeek => Ok(Val::Dow(dow_of(&get("COMPLEMENT").unwrap_or_default())?)),
-            Comp::Deleted => Ok(Val::Unit),
+            Comp::Deleted | Comp::HappensAlone => Ok(Val::Unit),
             Comp::Duration => {
                 let mut totals = [0i64; 4];
                 let mut acc = |num: &str, unit: &str| -> Res<()> {
@@ -723,6 +725,7 @@ struct Verbs {
     display_on_same_row_as: Ub,
     ends: Ub,
     happens: Ub,
+    happens_alone: Ub,
     is: Ub,
     is_colored: Ub,
     is_displayed_as: Ub,
@@ -745,6 +748,8 @@ fn verbs() -> Verbs {
         display_on_same_row_as: leaf("display〇?s 〇+〴s on 〇+〴s same 〇+〴s row 〇+〴s as"),
         ends: leaf("ends"),
         happens: leaf("happens"),
+        // "happens" with nothing after it: the "s" is the whole complement
+        happens_alone: leaf("happen"),
         is: leaf("is"),
         is_colored: leaf("is 〇+〴s colo〇?ured"),
         is_displayed_as: leaf("is 〇+〴s displayed 〇+〴s as"),
@@ -1286,6 +1291,27 @@ fn task_verbs(v: &Verbs) -> Vec<VerbPhrase> {
                     p
                 },
             );
+            ok()
+        }),
+        // after the other "happens" phrases, so that they are tried first
+        vp(&v.happens_alone, None, Comp::HappensAlone, |g, s, _| {
+            let Some(t) = s.task() else {
+                return err_bad();
+            };
+            if !g.is_start_after_end_of_another(t) {
+                return CommandExecutionResult::error(format!(
+                    "A milestone needs a date, or to follow a task: use 'then [{0}] happens' or 'happens at [Task]'s end'",
+                    g.tasks[t].code.display
+                ));
+            }
+            let day_load = g.cal.duration_of_days(1);
+            g.set_task_load(t, day_load);
+            // "then" set the start to the day after the previous task: the milestone sits on its last day
+            let start = g.task_start(t).decrement();
+            if let Some(imp) = g.impl_mut(t) {
+                imp.diamond = true;
+                imp.solver.force_start(start);
+            }
             ok()
         }),
         vp(&v.occurs, None, Comp::FromTo, |g, s, c| {
