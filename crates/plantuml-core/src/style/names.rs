@@ -155,6 +155,8 @@ pub enum SName {
     Line,
     Area,
     Scatter,
+    Pie,
+    Radar,
     Axis,
     HAxis,
     VAxis,
@@ -163,7 +165,7 @@ pub enum SName {
 }
 
 impl SName {
-    pub const ALL: [SName; 157] = [
+    pub const ALL: [SName; 159] = [
         SName::Action,
         SName::ActivationBox,
         SName::Activity,
@@ -316,6 +318,8 @@ impl SName {
         SName::Line,
         SName::Area,
         SName::Scatter,
+        SName::Pie,
+        SName::Radar,
         SName::Axis,
         SName::HAxis,
         SName::VAxis,
@@ -478,6 +482,8 @@ impl SName {
             SName::Line => "line",
             SName::Area => "area",
             SName::Scatter => "scatter",
+            SName::Pie => "pie",
+            SName::Radar => "radar",
             SName::Axis => "axis",
             SName::HAxis => "haxis",
             SName::VAxis => "vaxis",

@@ -1,9 +1,9 @@
 //! Commands of chart diagrams (`chart/command`).
 
-use super::data::{parse_list_item, CartesianData};
+use super::data::{parse_label_list, parse_list_item, parse_number, CartesianData, DataItems};
 use super::{
-    AnnotationX, ChartAnnotation, ChartAxis, ChartDiagram, ChartSeries, GridMode, LabelPosition,
-    LegendPosition, MarkerShape, Orientation, SeriesType, StackMode,
+    AnnotationX, ChartAnnotation, ChartAxis, ChartDiagram, ChartSeries, GridMode, Kind,
+    LabelPosition, LegendPosition, MarkerShape, Orientation, SeriesType, StackMode,
 };
 use crate::command::{Command, CommandExecutionResult, SingleLineCommand};
 use crate::klimt::color::HColor;
@@ -384,6 +384,9 @@ fn h_axis_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
+            if let Err(e) = d.check_kind("h-axis", Kind::Cartesian) {
+                return e;
+            }
             let title = arg.get("TITLE", 0);
             if let Some(spacing) = arg.get("SPACING", 0) {
                 match spacing.parse::<i32>() {
@@ -454,6 +457,9 @@ fn v_axis_command() -> Cmd {
 }
 
 fn execute_v_axis(d: &mut ChartDiagram, arg: &RegexResult) -> CommandExecutionResult {
+    if let Err(e) = d.check_kind(arg.get("AXIS", 0).unwrap_or("v-axis"), Kind::Cartesian) {
+        return e;
+    }
     let secondary = arg
         .get("AXIS", 0)
         .is_some_and(|a| a.starts_with("v2") || a.starts_with("y2"));
@@ -557,6 +563,9 @@ fn orientation_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
+            if let Err(e) = d.check_kind("orientation", Kind::Cartesian) {
+                return e;
+            }
             let value = arg.get("ORIENTATION", 0).unwrap_or("");
             let orientation = match value.to_lowercase().as_str() {
                 "vertical" => Orientation::Vertical,
@@ -581,6 +590,9 @@ fn stack_mode_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
+            if let Err(e) = d.check_kind("stackMode", Kind::Cartesian) {
+                return e;
+            }
             let mode = arg.get("MODE", 0).unwrap_or("");
             let stack = match mode.to_lowercase().as_str() {
                 "grouped" => StackMode::Grouped,
@@ -619,6 +631,9 @@ fn annotation_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
+            if let Err(e) = d.check_kind("annotation", Kind::Cartesian) {
+                return e;
+            }
             let text = arg.get("TEXT", 0).unwrap_or("").to_string();
             let x_str = arg.get("XPOS", 0).unwrap_or("").trim().to_string();
             let y_str = arg.get("YPOS", 0).unwrap_or("").trim();
@@ -642,6 +657,212 @@ fn annotation_command() -> Cmd {
     )
 }
 
+fn pie_command() -> Cmd {
+    single(
+        vec![
+            IRegex::start(),
+            IRegex::space_zero_or_more(),
+            IRegex::leaf("pie"),
+            IRegex::space_zero_or_more(),
+            optional_stereotype(),
+            IRegex::space_zero_or_more(),
+            optional_name_except(&["labels", "percent", "donut"]),
+            IRegex::space_zero_or_more(),
+            IRegex::optional(series_data()),
+            IRegex::named(
+                "OPTIONS",
+                r"((?:\s+(?:labels|percent|donut(?:\s+[0-9.]+%)?))*)",
+            ),
+            IRegex::space_zero_or_more(),
+            IRegex::end(),
+        ],
+        |d, arg| {
+            let name = arg
+                .get("NAME", 0)
+                .or_else(|| arg.get("NAMEWORD", 0))
+                .unwrap_or("");
+            let mut series = match polar_series(arg, name, SeriesType::Pie) {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
+            let words: Vec<&str> = arg
+                .get("OPTIONS", 0)
+                .unwrap_or("")
+                .split_whitespace()
+                .collect();
+            let mut i = 0;
+            while i < words.len() {
+                match words[i] {
+                    "labels" => series.show_labels = true,
+                    "percent" => series.show_percent = true,
+                    "donut" => {
+                        let mut hole = 50.0;
+                        if let Some(size) = words.get(i + 1).and_then(|w| w.strip_suffix('%')) {
+                            i += 1;
+                            let Some(v) = parse_number(size) else {
+                                return CommandExecutionResult::error(format!(
+                                    "Invalid donut size {}",
+                                    words[i]
+                                ));
+                            };
+                            hole = v;
+                        }
+                        if hole <= 0.0 || hole > 90.0 {
+                            return CommandExecutionResult::error(
+                                "The donut size must be between 1% and 90%",
+                            );
+                        }
+                        series.donut_hole = hole / 100.0;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            finish_series(d, arg, series)
+        },
+    )
+}
+
+fn radar_command() -> Cmd {
+    single(
+        vec![
+            IRegex::start(),
+            IRegex::space_zero_or_more(),
+            IRegex::leaf("radar"),
+            IRegex::space_zero_or_more(),
+            optional_stereotype(),
+            IRegex::space_zero_or_more(),
+            optional_name_except(&["labels"]),
+            IRegex::space_zero_or_more(),
+            IRegex::optional(series_data()),
+            IRegex::space_zero_or_more(),
+            optional_color(),
+            optional_word("LABELS", "(labels)"),
+            IRegex::space_zero_or_more(),
+            IRegex::end(),
+        ],
+        |d, arg| {
+            let name = series_name(arg, "radar", d.series_count());
+            let mut series = match polar_series(arg, &name, SeriesType::Radar) {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
+            if let Err(e) = apply_series_options(&mut series, arg) {
+                return e;
+            }
+            finish_series(d, arg, series)
+        },
+    )
+}
+
+/// A pie or radar series from its data between brackets.
+fn polar_series(
+    arg: &RegexResult,
+    name: &str,
+    series_type: SeriesType,
+) -> Result<ChartSeries, CommandExecutionResult> {
+    let data = DataItems::parse(arg.get("DATA", 0)).map_err(CommandExecutionResult::error)?;
+    let values = data.items.iter().map(|i| i.value).collect();
+    let mut series = ChartSeries::new(name, series_type, values);
+    if data.items.first().is_some_and(|i| i.key.is_some()) {
+        series.keys = Some(data.items.iter().filter_map(|i| i.key.clone()).collect());
+    }
+    if data.items.iter().any(|i| i.color.is_some()) {
+        for item in &data.items {
+            let color =
+                match &item.color {
+                    Some(c) => Some(HColor::parse(c).ok_or_else(|| {
+                        CommandExecutionResult::error(format!("Unknown color {c}"))
+                    })?),
+                    None => None,
+                };
+            series.item_colors.push(color);
+        }
+    }
+    series.stereotype = stereotype(arg);
+    Ok(series)
+}
+
+fn a_axis_command() -> Cmd {
+    single(
+        vec![
+            IRegex::start(),
+            IRegex::space_zero_or_more(),
+            IRegex::leaf("a-axis"),
+            IRegex::space_zero_or_more(),
+            data(),
+            IRegex::space_zero_or_more(),
+            IRegex::end(),
+        ],
+        |d, arg| match parse_label_list(arg.get("DATA", 0).unwrap_or("")) {
+            Some(labels) => d.set_angular_labels(labels),
+            None => CommandExecutionResult::error("Unbalanced quotes in a-axis"),
+        },
+    )
+}
+
+fn r_axis_command() -> Cmd {
+    single(
+        vec![
+            IRegex::start(),
+            IRegex::space_zero_or_more(),
+            IRegex::leaf("r-axis"),
+            IRegex::space_zero_or_more(),
+            IRegex::optional(IRegex::named("RANGE", r"(-?[0-9.]+)\s*-?->\s*(-?[0-9.]+)")),
+            IRegex::space_zero_or_more(),
+            IRegex::optional(IRegex::group(vec![
+                IRegex::leaf("ticks"),
+                IRegex::space_one_or_more(),
+                IRegex::named("TICKS", r"\[(.*)\]"),
+            ])),
+            IRegex::space_zero_or_more(),
+            IRegex::optional(IRegex::group(vec![
+                IRegex::leaf("spacing"),
+                IRegex::space_one_or_more(),
+                IRegex::named("SPACING", "([0-9.]+)"),
+            ])),
+            IRegex::space_zero_or_more(),
+            IRegex::optional(IRegex::group(vec![
+                IRegex::leaf("grid"),
+                IRegex::optional(IRegex::group(vec![
+                    IRegex::space_one_or_more(),
+                    IRegex::named("GRID", "(circle|polygon)"),
+                ])),
+            ])),
+            IRegex::space_zero_or_more(),
+            IRegex::end(),
+        ],
+        |d, arg| {
+            let (mut min, mut max) = (None, None);
+            if let (Some(a), Some(b)) = (arg.get("RANGE", 0), arg.get("RANGE", 1)) {
+                let (Some(a), Some(b)) = (parse_number(a), parse_number(b)) else {
+                    return CommandExecutionResult::error("Invalid number format in axis range");
+                };
+                (min, max) = (Some(a), Some(b));
+            }
+            let ticks = match arg.get("TICKS", 0).map(parse_custom_ticks) {
+                Some(None) => {
+                    return CommandExecutionResult::error(
+                        "Invalid tick format. Expected: [value:\"label\", ...]",
+                    )
+                }
+                other => other.flatten(),
+            };
+            let spacing = match arg.get("SPACING", 0).map(parse_number) {
+                Some(None) => {
+                    return CommandExecutionResult::error("Invalid number format in spacing value")
+                }
+                Some(Some(s)) if s <= 0.0 => {
+                    return CommandExecutionResult::error("Tick spacing must be greater than 0")
+                }
+                other => other.flatten(),
+            };
+            let circle = arg.get("GRID", 0).map(|g| g == "circle");
+            d.set_radial_axis(min, max, ticks, spacing, circle)
+        },
+    )
+}
+
 pub fn commands() -> Vec<Cmd> {
     let mut cmds: Vec<Cmd> = vec![
         h_axis_command(),
@@ -650,6 +871,10 @@ pub fn commands() -> Vec<Cmd> {
         line_command(),
         area_command(),
         scatter_command(),
+        pie_command(),
+        radar_command(),
+        a_axis_command(),
+        r_axis_command(),
         legend_command(),
         stack_mode_command(),
         orientation_command(),

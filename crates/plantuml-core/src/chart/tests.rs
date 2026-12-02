@@ -249,7 +249,7 @@ fn rejects_mixed_and_misplaced_coordinate_pairs() {
         .contains("h-axis range must be given before"));
     assert!(chart_error("h-axis \"x\" 0 --> 5\nline [(9,2)]").contains("outside h-axis range"));
     assert!(chart_error("h-axis \"x\" 5 --> 5\nline [(5,2)]")
-        .contains("requires explicit h-axis range"));
+        .contains("must go from a lower to a higher value"));
     assert!(chart_error("line [(1,2)]\nbar [1]").contains("same data format"));
     assert!(chart_error("bar [1]\nline [(1,2)]").contains("same data format"));
     assert!(
@@ -331,4 +331,31 @@ fn list_items_fill_an_open_series() {
     let bracketed = chart("bar Sales [Jan: 10, Feb: 20]\n");
     assert_eq!(listed, bracketed);
     assert!(chart_error("* Jan : 10").contains("must follow a series"));
+}
+
+#[test]
+fn renders_pie_and_donut_with_labels_and_legend() {
+    let svg = chart("pie [Dogs: 1, \"Cats\": 3 #red] percent labels\nlegend right\n");
+    assert!(svg.contains(">1 (25%)</text>") && svg.contains(">3 (75%)</text>"));
+    assert!(svg.contains(">Dogs</text>"));
+    let donut = chart("pie donut 40%\n* A : 1\n* B : 1\n");
+    assert!(donut.contains("<path"));
+}
+
+#[test]
+fn renders_radar_with_axis_and_list_items() {
+    let svg = chart("a-axis [A, B, C]\nr-axis 0 --> 10 spacing 5 grid circle\nradar x labels\n* A : 3\n* C : 7\n");
+    assert!(svg.contains(">A</text>") && svg.contains(">10</text>") && svg.contains("<ellipse"));
+}
+
+#[test]
+fn rejects_invalid_polar_charts() {
+    assert!(chart_error("pie [1]\npie [2]").contains("Only one pie"));
+    assert!(chart_error("pie [-1]").contains("negative value"));
+    assert!(chart_error("pie [0]").contains("at least one value"));
+    assert!(chart_error("pie\n").contains("at least one value"));
+    assert!(chart_error("pie [1]\nh-axis [a]").contains("cannot be used with \"pie\""));
+    assert!(chart_error("radar [Z: 1]\na-axis [A]").contains("is not in a-axis"));
+    assert!(chart_error("pie [1] donut 99%").contains("between 1% and 90%"));
+    assert!(chart_error("bar [1e308]\nbar [1e308]\nstackMode stacked").contains("too large"));
 }

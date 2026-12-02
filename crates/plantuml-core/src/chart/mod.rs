@@ -16,7 +16,7 @@ use crate::klimt::font::{Dimension, StringBounder};
 use crate::klimt::shape::TextBlock;
 use crate::skin::SkinParam;
 use crate::stereo::Stereotype;
-use renderer::ChartRenderer;
+use renderer::{ChartRenderer, PieRenderer, RadarRenderer};
 use std::rc::Rc;
 
 /// Where the axis labels sit (`ChartAxis.LabelPosition`).
@@ -65,6 +65,18 @@ pub enum SeriesType {
     Line,
     Area,
     Scatter,
+    Pie,
+    Radar,
+}
+
+/// The family of a keyword: a chart is drawn on cartesian axes, or is a pie, or a radar. `Polar` is a keyword
+/// shared by a pie and a radar (`a-axis`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Cartesian,
+    Pie,
+    Radar,
+    Polar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -206,6 +218,11 @@ pub struct ChartSeries {
     pub stereotype: Option<Stereotype>,
     /// Data written as `[key: value, ...]`: the key of each value.
     pub keys: Option<Vec<String>>,
+    /// Colors written after values, as in `[Dogs: 386 #3366CC]`.
+    pub item_colors: Vec<Option<HColor>>,
+    /// Pie only: show percentages, and size of the hole of a donut (0 for a plain pie).
+    pub show_percent: bool,
+    pub donut_hole: f64,
 }
 
 impl ChartSeries {
@@ -224,6 +241,9 @@ impl ChartSeries {
             marker_shape: MarkerShape::Circle,
             stereotype: None,
             keys: None,
+            item_colors: Vec::new(),
+            show_percent: false,
+            donut_hole: 0.0,
         }
     }
 
@@ -252,6 +272,10 @@ impl ChartSeries {
         s.values = values;
         s.keys = None;
         s
+    }
+
+    pub fn item_color(&self, i: usize) -> Option<HColor> {
+        self.item_colors.get(i).cloned().flatten()
     }
 
     pub fn has_keys(&self) -> bool {
@@ -301,6 +325,12 @@ pub struct ChartDiagram {
     annotations: Vec<ChartAnnotation>,
     /// Index of the series written without data, which takes the list items that follow it.
     open_series: Option<usize>,
+    /// Pie and radar: the categories around the circle (`a-axis`) and the radial scale (`r-axis`).
+    angular_labels: Vec<String>,
+    radial_axis: ChartAxis,
+    radar_circle_grid: bool,
+    kind: Option<Kind>,
+    kind_keyword: String,
 }
 
 impl ChartDiagram {
@@ -323,6 +353,11 @@ impl ChartDiagram {
             orientation: Orientation::Vertical,
             annotations: Vec::new(),
             open_series: None,
+            angular_labels: Vec::new(),
+            radial_axis: ChartAxis::default(),
+            radar_circle_grid: false,
+            kind: None,
+            kind_keyword: String::new(),
         }
     }
 
@@ -338,6 +373,11 @@ impl ChartDiagram {
         if !labels.is_empty() || self.series.is_empty() || self.series[0].has_explicit_x_values() {
             return labels.to_vec();
         }
+        self.categories_from_keys()
+    }
+
+    /// The keys of the series in the order met, then `n+1..` for the series without keys.
+    fn categories_from_keys(&self) -> Vec<String> {
         let mut categories: Vec<String> = Vec::new();
         for s in &self.series {
             for key in s.keys.iter().flatten() {
@@ -639,6 +679,9 @@ impl ChartDiagram {
         min: Option<f64>,
         max: Option<f64>,
     ) -> CommandExecutionResult {
+        if let Some(error) = check_range("h-axis", min, max) {
+            return error;
+        }
         if (min.is_some() || max.is_some()) && self.x_axis.auto_scale && self.has_coordinate_pairs()
         {
             return CommandExecutionResult::error(
@@ -667,6 +710,9 @@ impl ChartDiagram {
         min: Option<f64>,
         max: Option<f64>,
     ) -> CommandExecutionResult {
+        if let Some(error) = check_range("v-axis", min, max) {
+            return error;
+        }
         apply_range(&mut self.y_axis, title, min, max);
         CommandExecutionResult::ok()
     }
@@ -695,6 +741,9 @@ impl ChartDiagram {
         min: Option<f64>,
         max: Option<f64>,
     ) -> CommandExecutionResult {
+        if let Some(error) = check_range("v2-axis", min, max) {
+            return error;
+        }
         let axis = self.y2_axis.get_or_insert_with(ChartAxis::default);
         apply_range(axis, title, min, max);
         CommandExecutionResult::ok()
@@ -711,6 +760,12 @@ impl ChartDiagram {
     /// Adds a series after checking it against the ones already declared (`addSeries`).
     pub fn add_series(&mut self, series: ChartSeries) -> CommandExecutionResult {
         self.open_series = None;
+        if let Err(error) = self.check_series_kind(series.series_type) {
+            return error;
+        }
+        if matches!(series.series_type, SeriesType::Pie | SeriesType::Radar) {
+            return self.add_polar_series(series);
+        }
         if series.has_explicit_x_values() {
             if series.series_type != SeriesType::Line && series.series_type != SeriesType::Scatter {
                 return CommandExecutionResult::error(
@@ -765,7 +820,14 @@ impl ChartDiagram {
 
     /// Adds a series written without data: the list items that follow give its values (`openSeries`).
     pub fn open_series(&mut self, series: ChartSeries) -> CommandExecutionResult {
-        if self.has_coordinate_pairs() {
+        if let Err(error) = self.check_series_kind(series.series_type) {
+            return error;
+        }
+        if series.series_type == SeriesType::Pie && !self.series.is_empty() {
+            return CommandExecutionResult::error("Only one pie is allowed in a chart");
+        }
+        let cartesian = !matches!(series.series_type, SeriesType::Pie | SeriesType::Radar);
+        if cartesian && self.has_coordinate_pairs() {
             return CommandExecutionResult::error(
                 "All series must use the same data format (either all coordinate pairs or all index-based)",
             );
@@ -793,13 +855,33 @@ impl ChartDiagram {
                 "Either every value has a key (key: value), or none has",
             );
         }
-        if color.is_some() {
-            return CommandExecutionResult::error(format!(
-                "A value of a {} cannot have a color of its own",
-                format!("{:?}", open.series_type).to_lowercase()
-            ));
+        let polar = matches!(open.series_type, SeriesType::Pie | SeriesType::Radar);
+        if open.series_type == SeriesType::Pie {
+            if let Some(v) = value.filter(|v| *v < 0.0) {
+                return CommandExecutionResult::error(negative_pie_value(v));
+            }
         }
-        if let Some(key) = &key {
+        if open.series_type == SeriesType::Radar {
+            if let Some(key) = &key {
+                if !self.angular_labels.is_empty() && !self.angular_labels.contains(key) {
+                    return CommandExecutionResult::error(format!("\"{key}\" is not in a-axis"));
+                }
+            }
+        }
+        let item_color = match &color {
+            Some(_) if !polar => {
+                return CommandExecutionResult::error(format!(
+                    "A value of a {} cannot have a color of its own",
+                    format!("{:?}", open.series_type).to_lowercase()
+                ));
+            }
+            Some(name) => match HColor::parse(name) {
+                Some(c) => Some(c),
+                None => return CommandExecutionResult::error(format!("Unknown color {name}")),
+            },
+            None => None,
+        };
+        if let Some(key) = key.as_ref().filter(|_| !polar) {
             if let Some(error) =
                 self.check_cartesian_keys(std::slice::from_ref(key), self.category_labels())
             {
@@ -808,10 +890,216 @@ impl ChartDiagram {
         }
         let open = &mut self.series[index];
         open.values.push(value);
+        if item_color.is_some() || !open.item_colors.is_empty() {
+            open.item_colors.resize(open.values.len() - 1, None);
+            open.item_colors.push(item_color);
+        }
         if let Some(key) = key {
             open.keys.get_or_insert_with(Vec::new).push(key);
         }
         CommandExecutionResult::ok()
+    }
+
+    /// Checks that a keyword can be used with the ones already written (`checkKind`).
+    pub fn check_kind(
+        &mut self,
+        keyword: &str,
+        wanted: Kind,
+    ) -> Result<(), CommandExecutionResult> {
+        let polar = |k: Kind| matches!(k, Kind::Pie | Kind::Radar);
+        match self.kind {
+            None => {
+                self.kind = Some(wanted);
+                self.kind_keyword = keyword.to_string();
+            }
+            Some(k) if k == wanted || (wanted == Kind::Polar && polar(k)) => {}
+            Some(Kind::Polar) if polar(wanted) => {
+                self.kind = Some(wanted);
+                self.kind_keyword = keyword.to_string();
+            }
+            Some(_) => {
+                return Err(CommandExecutionResult::error(format!(
+                    "\"{keyword}\" cannot be used with \"{}\"",
+                    self.kind_keyword
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_series_kind(&mut self, series_type: SeriesType) -> Result<(), CommandExecutionResult> {
+        let kind = match series_type {
+            SeriesType::Pie => Kind::Pie,
+            SeriesType::Radar => Kind::Radar,
+            _ => Kind::Cartesian,
+        };
+        self.check_kind(&format!("{series_type:?}").to_lowercase(), kind)
+    }
+
+    pub fn set_angular_labels(&mut self, labels: Vec<String>) -> CommandExecutionResult {
+        if let Err(error) = self.check_kind("a-axis", Kind::Polar) {
+            return error;
+        }
+        for s in &self.series {
+            if let Some(error) = check_radar_keys(s, &labels) {
+                return error;
+            }
+        }
+        self.angular_labels = labels;
+        CommandExecutionResult::ok()
+    }
+
+    pub fn set_radial_axis(
+        &mut self,
+        min: Option<f64>,
+        max: Option<f64>,
+        custom_ticks: Option<Vec<(f64, String)>>,
+        tick_spacing: Option<f64>,
+        circle_grid: Option<bool>,
+    ) -> CommandExecutionResult {
+        if let Err(error) = self.check_kind("r-axis", Kind::Radar) {
+            return error;
+        }
+        if let Some(error) = check_range("r-axis", min, max) {
+            return error;
+        }
+        if let Some(min) = min {
+            self.radial_axis.set_min(min);
+        }
+        if let Some(max) = max {
+            self.radial_axis.set_max(max);
+        }
+        if custom_ticks.is_some() {
+            self.radial_axis.custom_ticks = custom_ticks;
+        }
+        if tick_spacing.is_some() {
+            self.radial_axis.tick_spacing = tick_spacing;
+        }
+        if let Some(circle) = circle_grid {
+            self.radar_circle_grid = circle;
+        }
+        CommandExecutionResult::ok()
+    }
+
+    fn add_polar_series(&mut self, series: ChartSeries) -> CommandExecutionResult {
+        if series.series_type == SeriesType::Pie {
+            if !self.series.is_empty() {
+                return CommandExecutionResult::error("Only one pie is allowed in a chart");
+            }
+            if let Some(error) = check_pie_values(&series) {
+                return CommandExecutionResult::error(error);
+            }
+        } else if let Some(error) = check_radar_keys(&series, &self.angular_labels) {
+            return error;
+        }
+        self.series.push(series);
+        CommandExecutionResult::ok()
+    }
+
+    /// The categories around a radar: the `a-axis` labels, else the keys of the series, then `n+1..`.
+    fn radar_categories(&self) -> Vec<String> {
+        if !self.angular_labels.is_empty() {
+            return self.angular_labels.clone();
+        }
+        self.categories_from_keys()
+    }
+
+    fn radar_renderer(&self, skin: &Rc<SkinParam>) -> RadarRenderer {
+        let categories = self.radar_categories();
+        let values = self
+            .series
+            .iter()
+            .map(|s| {
+                let mut values = vec![None; categories.len()];
+                for (i, v) in s.values.iter().enumerate() {
+                    let index = match &s.keys {
+                        Some(keys) => categories.iter().position(|c| *c == keys[i]),
+                        None => Some(i),
+                    };
+                    if let Some(slot) = index.and_then(|k| values.get_mut(k)) {
+                        *slot = *v;
+                    }
+                }
+                values
+            })
+            .collect();
+        RadarRenderer {
+            skin: skin.clone(),
+            categories,
+            values,
+            series: self.series.clone(),
+            axis: self.radial_axis_drawn(),
+            circle_grid: self.radar_circle_grid,
+            legend_position: self.legend_position,
+        }
+    }
+
+    /// Without an `r-axis` range, the radial scale goes from 0 to a round value above the data.
+    fn radial_axis_drawn(&self) -> ChartAxis {
+        if !self.radial_axis.auto_scale {
+            return self.radial_axis.clone();
+        }
+        let values = || {
+            self.series
+                .iter()
+                .flat_map(|s| s.values.iter().flatten().copied())
+        };
+        let min = values().fold(f64::INFINITY, f64::min);
+        let max = values().fold(f64::NEG_INFINITY, f64::max);
+        if min > max {
+            return self.radial_axis.clone();
+        }
+        self.radial_axis.with_nice_range(min, max)
+    }
+
+    fn chart_block(&self, skin: &Rc<SkinParam>) -> ChartBlock {
+        match (self.kind, self.series.first()) {
+            (Some(Kind::Pie), Some(first)) => ChartBlock::Pie(PieRenderer::new(
+                skin.clone(),
+                first.clone(),
+                &self.angular_labels,
+                self.legend_position,
+            )),
+            (Some(Kind::Radar), _) => ChartBlock::Radar(self.radar_renderer(skin)),
+            _ => ChartBlock::Cartesian(self.renderer(skin)),
+        }
+    }
+
+    /// Checks done once every line is read (`checkFinalError`).
+    fn final_error(&self) -> Option<String> {
+        const TOO_LARGE: &str = "The values are too large to be drawn";
+        let drawable = |a: &ChartAxis| {
+            let span = a.max - a.min;
+            span >= 0.0 && !span.is_infinite()
+        };
+        if let Some(error) = self
+            .series
+            .iter()
+            .filter(|s| s.series_type == SeriesType::Pie)
+            .find_map(check_pie_values)
+        {
+            return Some(error);
+        }
+        match self.kind {
+            Some(Kind::Pie) => None,
+            Some(Kind::Radar) => (!drawable(&self.radial_axis_drawn())).then(|| TOO_LARGE.into()),
+            _ => {
+                let h = self.h_axis();
+                let categories = self.categories(self.category_labels());
+                let resolved = self.align_keys(&categories);
+                let value = if self.orientation == Orientation::Horizontal {
+                    self.value_axis(&self.x_axis, false, &resolved)
+                } else {
+                    self.value_axis(&self.y_axis, false, &resolved)
+                };
+                let second = self
+                    .y2_axis
+                    .as_ref()
+                    .map(|a| self.value_axis(a, true, &resolved));
+                (!drawable(&h) || !drawable(&value) || second.is_some_and(|a| !drawable(&a)))
+                    .then(|| TOO_LARGE.into())
+            }
+        }
     }
 
     pub fn set_legend_position(&mut self, position: LegendPosition) {
@@ -897,6 +1185,44 @@ fn area_baselines(areas: &[&ChartSeries]) -> Vec<Option<Vec<Option<f64>>>> {
     result
 }
 
+fn negative_pie_value(value: f64) -> String {
+    format!("A pie cannot have a negative value: {}", java_double(value))
+}
+
+/// The values of a pie cannot be negative, and one at least must be greater than 0.
+fn check_pie_values(s: &ChartSeries) -> Option<String> {
+    if let Some(v) = s.values.iter().flatten().find(|v| **v < 0.0) {
+        return Some(negative_pie_value(*v));
+    }
+    (!s.values.iter().flatten().any(|v| *v > 0.0))
+        .then(|| "A pie needs at least one value greater than 0".into())
+}
+
+/// The keys of a radar series must be categories of the `a-axis`, when it is given.
+fn check_radar_keys(s: &ChartSeries, labels: &[String]) -> Option<CommandExecutionResult> {
+    if s.series_type != SeriesType::Radar || labels.is_empty() {
+        return None;
+    }
+    s.keys
+        .iter()
+        .flatten()
+        .find(|k| !labels.contains(k))
+        .map(|k| CommandExecutionResult::error(format!("\"{k}\" is not in a-axis")))
+}
+
+/// An empty or reversed range gives no position to the values, so it is refused on the axis line (`checkRange`).
+fn check_range(axis: &str, min: Option<f64>, max: Option<f64>) -> Option<CommandExecutionResult> {
+    let (min, max) = (min?, max?);
+    if min >= max {
+        return Some(CommandExecutionResult::error(format!(
+            "{axis} range must go from a lower to a higher value"
+        )));
+    }
+    (max - min)
+        .is_infinite()
+        .then(|| CommandExecutionResult::error(format!("{axis} range is too large to be drawn")))
+}
+
 fn apply_range(axis: &mut ChartAxis, title: Option<&str>, min: Option<f64>, max: Option<f64>) {
     if let Some(t) = title {
         axis.title = t.to_string();
@@ -919,17 +1245,27 @@ fn java_double(v: f64) -> String {
 }
 
 /// Text block of the whole chart (`ChartDiagram.getTextBlock`).
-struct ChartBlock {
-    renderer: ChartRenderer,
+enum ChartBlock {
+    Cartesian(ChartRenderer),
+    Pie(PieRenderer),
+    Radar(RadarRenderer),
 }
 
 impl TextBlock for ChartBlock {
     fn calculate_dimension(&self, sb: &dyn StringBounder) -> Dimension {
-        self.renderer.calculate_dimension(sb)
+        match self {
+            ChartBlock::Cartesian(r) => r.calculate_dimension(sb),
+            ChartBlock::Pie(r) => r.calculate_dimension(sb),
+            ChartBlock::Radar(r) => r.calculate_dimension(sb),
+        }
     }
 
     fn draw(&self, ug: &UGraphic) {
-        self.renderer.draw_u(ug);
+        match self {
+            ChartBlock::Cartesian(r) => r.draw_u(ug),
+            ChartBlock::Pie(r) => r.draw_u(ug),
+            ChartBlock::Radar(r) => r.draw_u(ug),
+        }
     }
 }
 
@@ -943,9 +1279,7 @@ impl Diagram for ChartDiagram {
     }
 
     fn text_block(&self, _sb: &Rc<dyn StringBounder>, skin: &Rc<SkinParam>) -> Rc<dyn TextBlock> {
-        Rc::new(ChartBlock {
-            renderer: self.renderer(skin),
-        })
+        Rc::new(self.chart_block(skin))
     }
 }
 
@@ -955,7 +1289,11 @@ impl HasBase for ChartDiagram {
     }
 }
 
-impl CommandDiagram for ChartDiagram {}
+impl CommandDiagram for ChartDiagram {
+    fn check_final_error(&self) -> Option<String> {
+        self.final_error()
+    }
+}
 
 pub struct ChartDiagramFactory;
 

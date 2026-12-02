@@ -278,6 +278,52 @@ pub(super) fn parse_list_item(item: &str) -> Result<ListItem, String> {
     Ok(ListItem { key, value, color })
 }
 
+/// The data of a pie or a radar between brackets (`ChartDataItems`).
+#[derive(Debug, Default)]
+pub(super) struct DataItems {
+    pub items: Vec<ListItem>,
+}
+
+impl DataItems {
+    pub fn parse(data: Option<&str>) -> Result<Self, String> {
+        let mut result = Self::default();
+        let Some(data) = data else {
+            return Ok(result);
+        };
+        if let Some(mismatch) = check_delimiters(data) {
+            return Err(mismatch);
+        }
+        let data = strip_delimiters(data);
+        if data.trim().is_empty() {
+            return Ok(result);
+        }
+        let items = split_quoted(data, ',').ok_or("Unbalanced quotes in data")?;
+        for item in items {
+            let parsed = parse_list_item(item.trim())?;
+            if let Some(first) = result.items.first() {
+                if first.key.is_some() != parsed.key.is_some() {
+                    return Err("Either every value has a key (key: value), or none has".into());
+                }
+            }
+            result.items.push(parsed);
+        }
+        Ok(result)
+    }
+}
+
+/// A list of labels, as in `a-axis [Dev, "Ops, Run", QA]`; `None` when a quote is not closed.
+pub(super) fn parse_label_list(data: &str) -> Option<Vec<String>> {
+    if data.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    Some(
+        split_quoted(data, ',')?
+            .iter()
+            .map(|part| unquote(part.trim()))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

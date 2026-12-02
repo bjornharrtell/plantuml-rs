@@ -1,6 +1,8 @@
 //! Drawing of a chart: axes, grid, series, annotations and legend (`ChartRenderer`).
 
+mod polar;
 mod series;
+pub(in crate::chart) use polar::{PieRenderer, RadarRenderer};
 pub(in crate::chart) use series::natural_spline;
 
 use super::area_baselines;
@@ -930,6 +932,8 @@ impl ChartRenderer {
                         .unwrap_or_else(|| color_of(&style, PName::BackGroundColor));
                     self.legend_box(ug, &color, x, y);
                 }
+                // a pie or a radar draws its own legend
+                SeriesType::Pie | SeriesType::Radar => {}
                 SeriesType::Line => {
                     let style = stereotype_style(
                         &self.skin,

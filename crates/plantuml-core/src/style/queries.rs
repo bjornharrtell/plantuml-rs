@@ -79,6 +79,10 @@ pub static CHARTDIAG_LEGEND: LazyLock<StyleQuery> =
     LazyLock::new(|| CHARTDIAG.clone().add(SName::Legend));
 pub static CHARTDIAG_LINE: LazyLock<StyleQuery> =
     LazyLock::new(|| CHARTDIAG.clone().add(SName::Line));
+pub static CHARTDIAG_PIE: LazyLock<StyleQuery> =
+    LazyLock::new(|| CHARTDIAG.clone().add(SName::Pie));
+pub static CHARTDIAG_RADAR: LazyLock<StyleQuery> =
+    LazyLock::new(|| CHARTDIAG.clone().add(SName::Radar));
 pub static CHARTDIAG_SCATTER: LazyLock<StyleQuery> =
     LazyLock::new(|| CHARTDIAG.clone().add(SName::Scatter));
 pub static CHENEER_ATTRIBUTE: LazyLock<StyleQuery> = LazyLock::new(|| {
