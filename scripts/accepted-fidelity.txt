@@ -26,3 +26,4 @@ svg/interactive/SVG0006_Svek.puml                # the reference comes from Smet
 # height, before it measured the face's line box as Java does. Same text and arrangement, a few percent
 # of drift; the live-Java comparison scores them, see docs/PLAN.md.
 nonreg/group2938/stereotype_and_note.puml         # reference laid out in Smetana's new node/edge creation order (upstream 229dd7ca44); the port follows the Graphviz flow
+nonreg/group3030/smallest_value.puml              # a subnormal value (4.9e-324): Java's `%.2e` rounds its shortest digits

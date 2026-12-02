@@ -464,6 +464,10 @@ fn execute_v_axis(d: &mut ChartDiagram, arg: &RegexResult) -> CommandExecutionRe
         .get("AXIS", 0)
         .is_some_and(|a| a.starts_with("v2") || a.starts_with("y2"));
     let title = arg.get("TITLE", 0);
+    // before any return: `v-axis [A, B] grid` asks for one line per category of a horizontal chart
+    if arg.get("GRID", 0).is_some() {
+        d.set_y_grid_mode(GridMode::Major);
+    }
     if let Some(labels) = arg.get("LABELS", 0) {
         return d.set_y_axis_labels(parse_labels(Some(labels)));
     }
@@ -515,9 +519,6 @@ fn execute_v_axis(d: &mut ChartDiagram, arg: &RegexResult) -> CommandExecutionRe
         if arg.get("LABELTOP", 0).is_some() {
             axis.label_position = LabelPosition::Top;
         }
-    }
-    if arg.get("GRID", 0).is_some() {
-        d.set_y_grid_mode(GridMode::Major);
     }
     result
 }
