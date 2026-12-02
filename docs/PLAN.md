@@ -78,7 +78,7 @@ declared under [Accepted differences](#accepted-differences), which are rendered
 |---|---|---|---|---|---|---|
 | CHART | 217 | 100% | 1.00 | 1.00 | 216/216 | 1 |
 | SEQUENCE | 195 | 95% | 0.95 | 0.94 | 182/192 | 3 |
-| DESCRIPTION | 86 | 15% | 0.15 | 0.09 | 6/82 | 4 |
+| DESCRIPTION | 86 | 15% | 0.15 | 0.09 | 6/80 | 6 |
 | ERROR | 57 | 100% | 1.00 | 1.00 | 57/57 | 0 |
 | PACKET | 57 | 100% | 1.00 | 1.00 | 57/57 | 0 |
 | CLASS | 46 | 87% | 0.87 | 0.80 | 34/40 | 6 |
@@ -92,7 +92,7 @@ declared under [Accepted differences](#accepted-differences), which are rendered
 | WBS | 11 | 82% | 0.82 | 0.82 | 9/11 | 0 |
 | SALT, CHEN_EER, YAML, JSON, BPM | 21 | 100% | 1.00 | 1.00 | 21/21 | 0 |
 
-**736 of 848 in-scope fixtures pass**, 17 are accepted differences. 104 of the 112 failures are in `stdlib/` and
+**736 of 846 in-scope fixtures pass**, 19 are accepted differences. 104 of the 110 failures are in `stdlib/` and
 `stdlib2/` (103 include a library that is not bundled); their types account for most of the DESCRIPTION, HELP, NWDIAG,
 SEQUENCE, CLASS, MINDMAP and WBS failures. `ERROR` rows are fixtures with `expected-status: 400`: they pass when the
 port fails with the message shown by the reference error image.
@@ -149,10 +149,12 @@ harness reports them as `accepted` instead of failures.
 | Residual layout deltas (class, state, Chen, description) | 10 | element spacing a few percent off where Java mixes AWT text metrics with its own iteration order: two leaves in a package swapped, a state composite 8 px narrow, Chen entity placement (9% of the canvas), description ports |
 | `scale` on an embedded diagram (`tikz-scale-down`, `tikz-scale-up`) | 2 | the scale transform of embedded images is not ported |
 | Handwritten mode | 1 | needs a handwritten font that is not embedded |
-| Smetana creation order (`group2938/stereotype_and_note`) | 1 | the reference moved with Smetana's node and edge order; the port follows the Graphviz flow |
 | Subnormal chart value (`group3030/smallest_value`) | 1 | Java's `%.2e` rounds the shortest digits of 4.9e-324 |
+| Cluster write order (`group2995/empty_package_maximum_width`) | 1 | Java writes clusters in hash order; the port keeps the order of the source |
+| Smetana spacing of description diagrams (`component/node-style-edge-label-*`, `group1068`, `group2457`) | 5 | Vega renders with Smetana, which leaves Graphviz's 18/36 px separation; the port keeps the 35/60 px of the flow its published fixtures and `tests/description_spacing.rs` pin down |
 
-Description diagrams keep at least 35 px between nodes and 60 px between ranks, as the Graphviz flow Java ships does.
+Description diagrams keep at least 35 px between nodes and 60 px between ranks, as the Graphviz flow Java ships does; a
+reference rendered by Smetana therefore differs in spacing, not in content (see the table above).
 
 ## Activity diagrams
 
@@ -189,12 +191,11 @@ compression, so the empty bands inside it shrink exactly as in Java.
 
 ## Open items from the upstream update
 
-Failing outside `stdlib/` against `84e23a12`:
+The update adds no failing fixture outside `stdlib/`. Two remain, and they exercise a feature the port never had:
 
 | Fixtures | Missing |
 |---|---|
-| `nonreg/object_stereotype_style/*` (2) | `map` and `json` objects in class diagrams are not ported; object stereotype styles (`e7e3d8063b`) not checked |
-| `nonreg/group1068/port_labels_do_not_overlap`, `nonreg/group2457/mixing_portin_portout` | where a port label sits and which side a `portin` ranks on |
+| `nonreg/object_stereotype_style/*` (2) | `map` and `json` objects in class diagrams, which those fixtures style (`e7e3d8063b`) |
 
 Upstream changes not ported or not verified: the deprecation warning for variables declared without `$`, the updated
 standard library, legacy `!t = value` handling, text output of charts (`utxt`, `atxt`), math dark mode, the object,

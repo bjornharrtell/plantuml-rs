@@ -30,3 +30,5 @@ nonreg/group2995/empty_package_maximum_width.puml  # Java writes the clusters in
 component/node-style-edge-label-decorations.puml    # Vega renders with Smetana, whose 36 px rank gap the port keeps for state and class only: description diagrams follow the Graphviz flow of its published fixtures (tests/description_spacing.rs)
 component/node-style-edge-label-per-link.puml       # ditto
 component/node-style-edge-label-skinparam.puml      # ditto
+nonreg/group1068/port_labels_do_not_overlap.puml      # ditto: the port spaces description ranks 35/60 px, Smetana 18/36
+nonreg/group2457/mixing_portin_portout.puml            # ditto

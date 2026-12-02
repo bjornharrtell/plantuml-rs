@@ -24,9 +24,9 @@ are cut (publishing to crates.io runs on pushed tags).
 
 ## Status
 
-Against the PlantUML `1.2026.11beta1` fixtures, 731 of 851 in-scope fixtures meet the fidelity target (text overlap
->= 0.95, relative element placement >= 0.90) when measured with the reference metrics mode; 108 of the others are
-standard-library samples, mostly of icon libraries that are not bundled. 14 fixtures are documented accepted
+Against the PlantUML `1.2026.11beta1` fixtures, 736 of 846 in-scope fixtures meet the fidelity target (text overlap
+>= 0.95, relative element placement >= 0.90) when measured with the reference metrics mode; 104 of the others are
+standard-library samples, mostly of icon libraries that are not bundled. 19 fixtures are documented accepted
 differences. Supported today: sequence, class (with object and description
 diagrams), state, activity (with swimlanes, notes, loops and `break`), packet, chart, gantt, timing,
 mindmap, WBS, salt, JSON/YAML/HCL, Chen EER, EBNF and the crash diagram. C4-PlantUML renders through
