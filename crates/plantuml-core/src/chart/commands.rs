@@ -339,12 +339,7 @@ fn item_command() -> Cmd {
                 .unwrap_or("");
             match parse_list_item(item) {
                 Ok(parsed) => {
-                    if parsed.color.is_some() {
-                        return CommandExecutionResult::error(
-                            "A value of a bar, line, area or scatter cannot have a color of its own",
-                        );
-                    }
-                    d.add_item(parsed.key, parsed.value)
+                    d.add_item(parsed.key, parsed.value, parsed.color)
                 }
                 Err(e) => {
                     let t = item.trim();

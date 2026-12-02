@@ -641,6 +641,14 @@ impl ChartDiagram {
                 "h-axis range must be given before coordinate pair data",
             );
         }
+        if (min.is_some() || max.is_some())
+            && self.orientation == Orientation::Vertical
+            && self.series.iter().any(ChartSeries::has_keys)
+        {
+            return CommandExecutionResult::error(
+                "Keyed values (key: value) need h-axis categories, not an h-axis range",
+            );
+        }
         apply_range(&mut self.x_axis, title, min, max);
         CommandExecutionResult::ok()
     }
@@ -764,10 +772,15 @@ impl ChartDiagram {
     }
 
     /// Adds a value written on a list line to the open series (`addItem`).
-    pub fn add_item(&mut self, key: Option<String>, value: Option<f64>) -> CommandExecutionResult {
+    pub fn add_item(
+        &mut self,
+        key: Option<String>,
+        value: Option<f64>,
+        color: Option<String>,
+    ) -> CommandExecutionResult {
         let Some(index) = self.open_series else {
             return CommandExecutionResult::error(
-                "A list item must follow a series written without data, as in: bar \"Sales\"",
+                "A list item must follow a series written without data, as in: pie \"Air\"",
             );
         };
         let open = &self.series[index];
@@ -775,6 +788,12 @@ impl ChartDiagram {
             return CommandExecutionResult::error(
                 "Either every value has a key (key: value), or none has",
             );
+        }
+        if color.is_some() {
+            return CommandExecutionResult::error(format!(
+                "A value of a {} cannot have a color of its own",
+                format!("{:?}", open.series_type).to_lowercase()
+            ));
         }
         if let Some(key) = &key {
             if let Some(error) = self.check_cartesian_keys(std::slice::from_ref(key), self.category_labels()) {

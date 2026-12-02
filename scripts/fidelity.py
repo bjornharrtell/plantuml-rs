@@ -142,6 +142,22 @@ for e in ENTRIES:
         ref = open(p[:-5] + ".svg", encoding="utf-8").read()
     t = re.search(r'data-diagram-type="([^"]+)"', ref)
     typ = t.group(1) if t else "?"
+    if re.search(r"^expected-status:\s*400\b", src, re.M):
+        # PlantUML draws an error image; the port reports the error as text. The fixture passes when the port fails
+        # with the message the reference image shows (the line before the "(Assumed diagram type" suffix).
+        lines = [html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
+                 for x in re.findall(r"<text[^>]*>(.*?)</text>", ref, re.S)]
+        message = next((re.sub(r"\s*\(Assumed diagram type:.*\)$", "", x) for x in reversed(lines) if x), "")
+        try:
+            r = subprocess.run([PUML, *(["--deterministic"] if not LIVE and not prefix else []), "-"],
+                               input=body.encode(), capture_output=True, timeout=20, cwd=os.path.dirname(p) or None)
+            matched = r.returncode != 0 and bool(message) and message in r.stderr.decode("utf-8", "replace")
+        except Exception:
+            matched = False
+        out.append(dict(file=rel, type="ERROR", ok=matched, text_jaccard=1.0 if matched else 0.0, wr=None, hr=None,
+                        diffs=None, layout=1.0 if matched else 0.0, layout_error=0.0,
+                        accepted=False, smetana=False, reference="java" if LIVE else "stored"))
+        continue
     try:
         # the Vega references were rendered in Java's SVG_DETERMINISTIC mode; the repository fixtures by the real jar
         mode = ["--deterministic"] if not LIVE and not prefix else []
