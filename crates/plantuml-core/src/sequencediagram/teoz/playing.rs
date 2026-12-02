@@ -213,11 +213,62 @@ impl PlayingSpace {
         if Rc::ptr_eq(&a_anchor, &b_anchor) {
             return;
         }
-        if a_anchor.pos_b().value() <= b_anchor.pos_b().value() {
-            b.min_x().ensure_bigger_than(&a.max_x());
-        } else {
-            a.min_x().ensure_bigger_than(&b.max_x());
+        // declaration order gives every participant's posB a monotonic initial value, so this tells which side
+        // starts further left even before the line solves
+        let a_is_left = a_anchor.pos_b().value() <= b_anchor.pos_b().value();
+        let (left, right) = if a_is_left { (a, b) } else { (b, a) };
+        // a message is anchored on its sender, so `B -> A` counts as the right-hand tile although it starts at A
+        if self.cannot_push_apart(left, right) {
+            return;
         }
+        right.min_x().ensure_bigger_than(&left.max_x());
+    }
+
+    /// True when `left` is a note and pushing `right` would move the note's participant, or one left of it: the
+    /// constraint could then never settle. For a note over several participants that is its rightmost one.
+    fn cannot_push_apart(&self, left: &Rc<dyn Tile>, right: &Rc<dyn Tile>) -> bool {
+        let Some(Event::Note(note)) = left.event().map(|e| &self.args.model.events[e]) else {
+            return false;
+        };
+        let mut note_end = self.pos_b_of(note.p);
+        if note.position == NotePosition::OverSeveral {
+            if let (Some(end), Some(other)) = (note_end, self.pos_b_of(note.p2)) {
+                note_end = Some(end.max(other));
+            }
+        }
+        match (note_end, self.leftmost_pos_b(right)) {
+            (Some(end), Some(start)) => start <= end,
+            _ => false,
+        }
+    }
+
+    /// The posB of the leftmost participant that pushing this tile moves.
+    fn leftmost_pos_b(&self, tile: &Rc<dyn Tile>) -> Option<f64> {
+        let min = |values: Vec<Option<f64>>| values.into_iter().flatten().reduce(f64::min);
+        if let Some(group) = tile.as_grouping() {
+            return min(group
+                .child_tiles()
+                .iter()
+                .map(|c| self.leftmost_pos_b(c))
+                .collect());
+        }
+        match &self.args.model.events[tile.event()?] {
+            Event::Message(m) => min(vec![self.pos_b_of(Some(m.p1)), self.pos_b_of(Some(m.p2))]),
+            Event::MessageExo(m) => self.pos_b_of(Some(m.participant)),
+            Event::Note(n) => min(vec![self.pos_b_of(n.p), self.pos_b_of(n.p2)]),
+            // a member over several participants is left out: in a merged group, that push can settle
+            Event::Notes(notes) => min(notes
+                .iter()
+                .filter(|n| n.position != NotePosition::OverSeveral)
+                .map(|n| self.pos_b_of(n.p))
+                .collect()),
+            _ => None,
+        }
+    }
+
+    fn pos_b_of(&self, participant: Option<usize>) -> Option<f64> {
+        let space = self.args.living_spaces.try_get(participant?)?;
+        Some(space.pos_b().value())
     }
 
     fn find_anchor_living_space(&self, tile: &Rc<dyn Tile>) -> Option<Rc<LivingSpace>> {
