@@ -204,6 +204,8 @@ impl EbnfExpression {
                 engine.concatenation()?;
             } else if symbol == Symbol::Optional {
                 engine.optional()?;
+            } else if symbol == Symbol::Not {
+                engine.not()?;
             } else if symbol == Symbol::RepetitionZeroOrMore {
                 engine.repetition_zero_or_more()?;
             } else if symbol == Symbol::RepetitionOneOrMore {

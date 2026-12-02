@@ -226,8 +226,8 @@ fn malformed_rules_are_syntax_errors() {
 }
 
 #[test]
-fn unsupported_operators_are_reported() {
-    let error = EbnfExpression::create(&BlocLines::single_string("a = b - c ;"), None, None)
-        .expect_err("the '-' operator is not supported");
-    assert!(error.contains("'-'"), "{error}");
+fn except_symbol_is_drawn_as_not() {
+    let svg = crate::render("@startebnf\nconsonant = letter - vowel;\n@endebnf").expect("renders");
+    assert!(svg.contains(">NOT</text>"));
+    assert!(EbnfExpression::create(&BlocLines::single_string("a = - ;"), None, None).is_err());
 }

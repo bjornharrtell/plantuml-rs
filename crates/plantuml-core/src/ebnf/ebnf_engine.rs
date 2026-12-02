@@ -5,6 +5,7 @@ use super::etile_alternation::ETileAlternation;
 use super::etile_box::ETileBox;
 use super::etile_concatenation::ETileConcatenation;
 use super::etile_empty::ETileEmpty;
+use super::etile_not::ETileNot;
 use super::etile_one_or_more::ETileOneOrMore;
 use super::etile_optional2::ETileOptional2;
 use super::etile_with_circles::ETileWithCircles;
@@ -59,6 +60,13 @@ impl EbnfEngine {
             self.skin.clone(),
             self.fc.clone(),
         )));
+        Ok(())
+    }
+
+    pub fn not(&mut self) -> Result<(), String> {
+        let arg = self.pop()?;
+        self.stack
+            .push(Box::new(ETileNot::new(arg, self.fc.clone())));
         Ok(())
     }
 
@@ -194,13 +202,13 @@ impl EbnfEngine {
                     }
                     depth -= 1;
                 }
-                Symbol::Optional | Symbol::RepetitionZeroOrMore | Symbol::RepetitionOneOrMore => {
+                Symbol::Optional
+                | Symbol::Not
+                | Symbol::RepetitionZeroOrMore
+                | Symbol::RepetitionOneOrMore => {
                     if depth == 0 {
                         return Err("Syntax error: an operator is missing its operand".to_string());
                     }
-                }
-                Symbol::Not => {
-                    return Err("Syntax error: the '-' operator is not supported yet".to_string());
                 }
                 other => {
                     return Err(format!(

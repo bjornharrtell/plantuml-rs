@@ -147,7 +147,10 @@ for e in ENTRIES:
         # with the message the reference image shows (the line before the "(Assumed diagram type" suffix).
         lines = [html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
                  for x in re.findall(r"<text[^>]*>(.*?)</text>", ref, re.S)]
-        message = next((re.sub(r"\s*\(Assumed diagram type:.*\)$", "", x) for x in reversed(lines) if x), "")
+        # the line carrying the suffix: error images can end with an unrelated sponsor banner
+        message = next((re.sub(r"\s*\(Assumed diagram type:.*\)$", "", x)
+                        for x in reversed(lines) if "(Assumed diagram type:" in x),
+                       next((x for x in reversed(lines) if x), ""))
         try:
             r = subprocess.run([PUML, *(["--deterministic"] if not LIVE and not prefix else []), "-"],
                                input=body.encode(), capture_output=True, timeout=20, cwd=os.path.dirname(p) or None)

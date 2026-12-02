@@ -15,6 +15,7 @@ mod etile_alternation;
 mod etile_box;
 mod etile_concatenation;
 mod etile_empty;
+mod etile_not;
 mod etile_one_or_more;
 mod etile_optional2;
 mod etile_with_circles;
