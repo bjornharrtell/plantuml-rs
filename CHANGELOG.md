@@ -15,6 +15,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Fixed
 
+- Both ends of a self association reach the class when `skinparam groupInheritance` pads it (issue #3, upstream
+  `c3aaab0a69`).
+
 - Embedded diagrams in deterministic mode; a tab indented first mindmap or WBS item; empty YAML list items; a tab in
   `left to right direction`; `&` notes beside messages in teoz; long package titles with `MaximumWidth`; redeclaring
   a `metaclass`, `protocol`, `struct`, `exception`, `stereotype` or `entity` after first use; horizontal grouped and

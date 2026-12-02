@@ -59,16 +59,21 @@ impl Neighborhood {
             let Some((start, end)) = contacts(link) else {
                 continue;
             };
-            let contact = if link.entity1() == self.leaf {
-                start
-            } else {
-                end
-            };
-            let Some(inter) = intersection(rect, center, contact) else {
-                continue;
-            };
-            draw_line(ug, inter, contact);
+            // a self association starts and ends on the same class: both ends have to reach it
+            if link.entity1() == self.leaf {
+                draw_contact(ug, rect, center, start);
+            }
+            if link.entity2() == self.leaf {
+                draw_contact(ug, rect, center, end);
+            }
         }
+    }
+}
+
+/// Draws the segment from the border of the padded node to where the link touches the visible class.
+fn draw_contact(ug: &UGraphic, rect: (f64, f64, f64, f64), center: Point, contact: Point) {
+    if let Some(inter) = intersection(rect, center, contact) {
+        draw_line(ug, inter, contact);
     }
 }
 
