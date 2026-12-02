@@ -5,7 +5,7 @@ members = ["crates/plantuml-core", "crates/plantuml-cli", "crates/plantuml-wasm"
 [workspace.package]
 version = "0.5.7"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/bjornharrtell/plantuml-rs"
 

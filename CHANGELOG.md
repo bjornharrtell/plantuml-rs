@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Changed
 
+- Dependencies updated to their latest compatible versions (regex 1.13.2, zip 9.9.0, env_logger 0.11.12, and 19 others).
+- Minimum supported Rust version is 1.89, which `zip` requires; the `msrv` CI job checks it.
+
 - The port follows PlantUML `1.2026.11beta1` (upstream `84e23a12`) for the changes listed here.
 - Preprocessor: `$foo` and `foo` are the same variable.
 - Charts: an automatic value axis is fitted to its data, series are drawn in source order, the value axis widens for
