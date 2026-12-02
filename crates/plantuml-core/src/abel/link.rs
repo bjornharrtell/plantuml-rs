@@ -616,6 +616,8 @@ impl Link {
                     "single" => self.go_single(),
                     "plain" => {}
                     "node" => self.go_node_style(),
+                    // an explicit opt-out of node style, resolved by the caller
+                    "nonode" => {}
                     "norank" => self.go_norank(),
                     _ => {
                         if let Some(t) = s.strip_prefix("thickness=") {

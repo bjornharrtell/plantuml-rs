@@ -248,6 +248,8 @@ impl Diagram for ClassDiagram {
     fn text_block(&self, sb: &Rc<dyn StringBounder>, skin: &Rc<SkinParam>) -> Rc<dyn TextBlock> {
         // Description diagrams render through the Graphviz flow in Java, which keeps at least
         // 35 px between nodes and 60 px between ranks; the Smetana flow leaves Graphviz defaults.
+        // Vega renders with Smetana, so its component references use the 36 px default
+        // (see `fixtures/c4` and tests/description_spacing.rs for the flow the port follows).
         let spacing = if self.is_description() {
             crate::sdot::Spacing::SVEK
         } else {

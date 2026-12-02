@@ -17,7 +17,7 @@ use crate::url::{self, UrlBuilder, UrlMode};
 type Cmd = Box<dyn Command<StateDiagram>>;
 
 const ALL: [ParserPass; 3] = [ParserPass::One, ParserPass::Two, ParserPass::Three];
-const LINE_STYLE: &str = r"dotted|dashed|plain|bold|hidden|norank|single|node|thickness=\d+";
+const LINE_STYLE: &str = r"dotted|dashed|plain|bold|hidden|norank|single|node|nonode|thickness=\d+";
 const STATE_PATTERN: &str =
     r"([%pLN_.:]+|[%pLN_.:]+\[H\*?\]|\[\*\]|\[H\*?\]|(?:==+)(?:[%pLN_.:]+)(?:==+))";
 
@@ -452,10 +452,18 @@ fn get_entity(
 }
 
 fn use_node_style(d: &StateDiagram, arg: &RegexResult) -> bool {
-    if arg
-        .get_lazzy("ARROW_STYLE", 0)
-        .is_some_and(|s| s.to_lowercase().contains("node"))
-    {
+    // `nonode` turns node style off, before the skinparam; it has to be matched as a whole token, since `node`
+    // is a part of the word
+    let has = |keyword: &str| {
+        arg.get_lazzy("ARROW_STYLE", 0).is_some_and(|s| {
+            s.split([';', ','])
+                .any(|part| part.trim().eq_ignore_ascii_case(keyword))
+        })
+    };
+    if has("nonode") {
+        return false;
+    }
+    if has("node") {
         return true;
     }
     d.cuca

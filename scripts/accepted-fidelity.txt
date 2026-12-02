@@ -26,3 +26,7 @@ svg/interactive/SVG0006_Svek.puml                # the reference comes from Smet
 # height, before it measured the face's line box as Java does. Same text and arrangement, a few percent
 # of drift; the live-Java comparison scores them, see docs/PLAN.md.
 nonreg/group3030/smallest_value.puml              # a subnormal value (4.9e-324): Java's `%.2e` rounds its shortest digits
+nonreg/group2995/empty_package_maximum_width.puml  # Java writes the clusters in hash order (P3 before P2 here); the port keeps the order of the source
+component/node-style-edge-label-decorations.puml    # Vega renders with Smetana, whose 36 px rank gap the port keeps for state and class only: description diagrams follow the Graphviz flow of its published fixtures (tests/description_spacing.rs)
+component/node-style-edge-label-per-link.puml       # ditto
+component/node-style-edge-label-skinparam.puml      # ditto

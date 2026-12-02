@@ -78,21 +78,21 @@ declared under [Accepted differences](#accepted-differences), which are rendered
 |---|---|---|---|---|---|---|
 | CHART | 217 | 100% | 1.00 | 1.00 | 216/216 | 1 |
 | SEQUENCE | 195 | 95% | 0.95 | 0.94 | 182/192 | 3 |
-| DESCRIPTION | 86 | 14% | 0.14 | 0.08 | 6/85 | 1 |
-| ERROR | 57 | 96% | 0.96 | 0.96 | 55/57 | 0 |
+| DESCRIPTION | 86 | 15% | 0.15 | 0.09 | 6/82 | 4 |
+| ERROR | 57 | 100% | 1.00 | 1.00 | 57/57 | 0 |
 | PACKET | 57 | 100% | 1.00 | 1.00 | 57/57 | 0 |
-| CLASS | 46 | 87% | 0.87 | 0.78 | 33/40 | 6 |
+| CLASS | 46 | 87% | 0.87 | 0.80 | 34/40 | 6 |
 | ACTIVITY | 36 | 100% | 1.00 | 1.00 | 36/36 | 0 |
-| STATE | 29 | 97% | 0.97 | 0.90 | 25/26 | 3 |
+| STATE | 29 | 100% | 1.00 | 0.93 | 26/26 | 3 |
 | TIMING | 25 | 100% | 1.00 | 1.00 | 25/25 | 0 |
 | GANTT | 24 | 100% | 1.00 | 1.00 | 24/24 | 0 |
-| EBNF | 23 | 96% | 0.96 | 0.95 | 22/23 | 0 |
+| EBNF | 23 | 100% | 1.00 | 0.99 | 23/23 | 0 |
 | MINDMAP | 22 | 91% | 0.91 | 0.91 | 20/22 | 0 |
 | HELP, NWDIAG | 16 | 0% | 0.00 | 0.00 | 0/16 | 0 |
 | WBS | 11 | 82% | 0.82 | 0.82 | 9/11 | 0 |
 | SALT, CHEN_EER, YAML, JSON, BPM | 21 | 100% | 1.00 | 1.00 | 21/21 | 0 |
 
-**731 of 851 in-scope fixtures pass**, 14 are accepted differences. 108 of the 120 failures are in `stdlib/` and
+**736 of 848 in-scope fixtures pass**, 17 are accepted differences. 104 of the 112 failures are in `stdlib/` and
 `stdlib2/` (103 include a library that is not bundled); their types account for most of the DESCRIPTION, HELP, NWDIAG,
 SEQUENCE, CLASS, MINDMAP and WBS failures. `ERROR` rows are fixtures with `expected-status: 400`: they pass when the
 port fails with the message shown by the reference error image.
@@ -193,16 +193,12 @@ Failing outside `stdlib/` against `84e23a12`:
 
 | Fixtures | Missing |
 |---|---|
-| `component/node-style-edge-label-*` (3), `state/node-style-nonode-override` | node-style edge labels (upstream `4753cfe266`) |
 | `nonreg/object_stereotype_style/*` (2) | `map` and `json` objects in class diagrams are not ported; object stereotype styles (`e7e3d8063b`) not checked |
-| `nonreg/group2995/empty_package_maximum_width` | `MaximumWidth` on an empty package |
-| `nonreg/group1068`, `nonreg/group2457` | port label spacing and port ranking |
-| `ebnf/E11.01-except-symbol` | the EBNF `-` operator |
-| `error-messages/M01`, `M02` | not analysed |
+| `nonreg/group1068/port_labels_do_not_overlap`, `nonreg/group2457/mixing_portin_portout` | where a port label sits and which side a `portin` ranks on |
 
 Upstream changes not ported or not verified: the deprecation warning for variables declared without `$`, the updated
-standard library, legacy `!t = value` handling, text output of charts (`utxt`, `atxt`), math dark mode, and the
-Smetana, TeaVM, C and PDF work.
+standard library, legacy `!t = value` handling, text output of charts (`utxt`, `atxt`), math dark mode, the object,
+map and JSON stereotype styles, the arrow style of state transition labels, and the Smetana, TeaVM, C and PDF work.
 
 ## Out of scope
 

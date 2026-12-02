@@ -59,6 +59,10 @@ pub(crate) fn create_entity_image(
             };
             image
         }
+        // a component link label drawn as a node (`EntityImageTransitionLabel`)
+        Some(crate::abel::LeafType::StateTransitionLabel) => Rc::new(
+            super::image_state::EntityImageTransitionLabel::new(entity, cuca, skin),
+        ),
         Some(crate::abel::LeafType::Object) => Rc::new(
             super::image_object::EntityImageObject::new(entity.clone(), cuca, skin),
         ),

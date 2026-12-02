@@ -18,7 +18,8 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 - Embedded diagrams in deterministic mode; a tab indented first mindmap or WBS item; empty YAML list items; a tab in
   `left to right direction`; `&` notes beside messages in teoz; long package titles with `MaximumWidth`; redeclaring
   a `metaclass`, `protocol`, `struct`, `exception`, `stereotype` or `entity` after first use; horizontal grouped and
-  stacked bar charts.
+  stacked bar charts; port labels keep their room in the layout; nodes and edges enter the layout in PlantUML's order
+  (Smetana's creation order).
 
 ### Added
 
@@ -26,7 +27,9 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 - Timing: `digital` signals, `break A to B`, `time axis unit "..."`, and colliding labels are skipped.
 - Gantt: `then [Milestone] happens`.
 - Sequence: `hide`/`show` of stereotypes by `<<name>>` or participant.
-
+- Component diagrams: `-[node]->` and `componentDiagramEdgeLabelStyle node` draw the label as a node of its own, and
+  `-[nonode]->` opts out.
+- EBNF: the except symbol (`-`) is drawn as `NOT`.
 - `plantuml-core` feature `graphviz`, on by default, for the `graphviz-pure` (EPL-2.0) layout. With
   `default-features = false` the crate has no EPL dependency: every diagram still parses, but the diagrams that need
   Graphviz (class, object, description, state, Chen EER, legacy activity, JSON/YAML/HCL) are drawn empty and an

@@ -79,9 +79,10 @@ fn codes() -> String {
     format!(r"{c}(?:\s*,\s*{c})*")
 }
 
-const LINE_STYLE_KEY1: &str = r"dotted|dashed|plain|bold|hidden|norank|single|node|thickness=\d+";
+const LINE_STYLE_KEY1: &str =
+    r"dotted|dashed|plain|bold|hidden|norank|single|node|nonode|thickness=\d+";
 const LINE_STYLE_KEY2: &str =
-    r",dotted|,dashed|,plain|,bold|,hidden|,norank|,single|,node|,thickness=\d+";
+    r",dotted|,dashed|,plain|,bold|,hidden|,norank|,single|,node|,nonode|,thickness=\d+";
 
 pub fn line_style() -> String {
     format!(r"(?:#\w+|{LINE_STYLE_KEY1})(?:,#\w+|{LINE_STYLE_KEY2})*")
@@ -1270,6 +1271,16 @@ fn execute_link_mode(
     let kal1 = arg.get("QUALIFIER1", 0).map(str::to_string);
     let kal2 = arg.get("QUALIFIER2", 0).map(str::to_string);
     let display = Display::with_newlines(labels.label.as_deref());
+    // a component diagram can draw the label of a link as a node of its own (see `uses_node_style`)
+    if description
+        && uses_node_style(d, arg)
+        && !display.is_null()
+        && !label_text(&display).trim().is_empty()
+    {
+        return link_with_label_node(
+            d, loc, arg, cl1, cl2, display, link_type, queue, dir, &labels,
+        );
+    }
     let link_arg = LinkArg::build_with(
         display,
         queue,
@@ -1307,6 +1318,119 @@ fn execute_link_mode(
         }
     }
     CommandExecutionResult::ok()
+}
+
+fn label_text(display: &Display) -> String {
+    display
+        .lines()
+        .iter()
+        .map(crate::klimt::creole::display::DisplayLine::text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// True when the label of a component link is drawn as a node (`shouldUseNodeStyle`): `nonode` and `hidden` turn it
+/// off, the `node` keyword turns it on, else the `componentdiagramedgelabelstyle` skinparam decides.
+fn uses_node_style(d: &ClassDiagram, arg: &RegexResult) -> bool {
+    let style = arg.get_lazzy("ARROW_STYLE", 0);
+    let has = |keyword: &str| {
+        style.is_some_and(|s| {
+            s.split([';', ','])
+                .any(|part| part.trim().eq_ignore_ascii_case(keyword))
+        })
+    };
+    if has("hidden") || has("nonode") {
+        return false;
+    }
+    if has("node") {
+        return true;
+    }
+    d.cuca
+        .base
+        .skin_param
+        .get_value("componentdiagramedgelabelstyle")
+        .is_some_and(|v| v.eq_ignore_ascii_case("node"))
+}
+
+/// Replaces `cl1 --> cl2 : label` by `cl1 -- label -> cl2`, the label becoming an entity the layout makes room for.
+/// Each half keeps the decoration of the end it still touches.
+#[allow(clippy::too_many_arguments)]
+fn link_with_label_node(
+    d: &mut ClassDiagram,
+    loc: Option<LineLocation>,
+    arg: &RegexResult,
+    cl1: crate::abel::Entity,
+    cl2: crate::abel::Entity,
+    label: Display,
+    link_type: LinkType,
+    length: i32,
+    dir: Direction,
+    labels: &Labels,
+) -> CommandExecutionResult {
+    let node = create_label_node(d, loc, label);
+    let icon = d.cuca.base.skin_param.class_attribute_icon_size() > 0;
+    let first_arg = LinkArg::build_with(Display::null(), length, icon)
+        .with_quantifier(labels.first_label.clone(), None)
+        .with_distance_angle(Some(d.cuca.label_distance()), Some(d.cuca.label_angle()));
+    let second_arg = LinkArg::build_with(Display::null(), length, icon)
+        .with_quantifier(None, labels.second_label.clone())
+        .with_distance_angle(Some(d.cuca.label_distance()), Some(d.cuca.label_angle()));
+    let mut first = Link::new(
+        loc,
+        d.cuca.unique_sequence("lnk"),
+        cl1,
+        node.clone(),
+        link_type.without_decors1(),
+        first_arg,
+    );
+    let mut second = Link::new(
+        loc,
+        d.cuca.unique_sequence("lnk"),
+        node,
+        cl2,
+        link_type.without_decors2(),
+        second_arg,
+    );
+    if matches!(dir, Direction::Left | Direction::Up) {
+        first = first.inv(d.cuca.unique_sequence("lnk"));
+        second = second.inv(d.cuca.unique_sequence("lnk"));
+    }
+    let colors = line_color().colors(arg);
+    let Some(colors) = colors else {
+        return CommandExecutionResult::bad_color();
+    };
+    let stereotype = arg.get("STEREOTYPE", 0).map(Stereotype::build);
+    for link in [first, second] {
+        link.get_mut().weight = 10.0;
+        link.set_link_arrow(labels.link_arrow);
+        link.set_colors(colors.clone());
+        link.apply_style(arg.get_lazzy("ARROW_STYLE", 0));
+        if let Some(st) = &stereotype {
+            link.set_stereotype(Some(st.clone()));
+        }
+        link.set_code_line(loc);
+        d.cuca.add_link(link);
+    }
+    CommandExecutionResult::ok()
+}
+
+/// The entity holding the label; its name only gives it an identity, so an unused one is searched (`createLabelNode`).
+fn create_label_node(
+    d: &mut ClassDiagram,
+    loc: Option<LineLocation>,
+    label: Display,
+) -> crate::abel::Entity {
+    loop {
+        let name = d.cuca.unique_sequence("edge_label_");
+        let Ok(quark) = d.cuca.quark_in_context(true, &name) else {
+            continue;
+        };
+        if quark.data().is_none() {
+            return d
+                .cuca
+                .really_create_leaf(loc, quark, label, LeafType::StateTransitionLabel);
+        }
+    }
 }
 
 pub fn commands() -> Vec<Cmd> {
