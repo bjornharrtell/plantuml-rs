@@ -48,7 +48,7 @@ fn diagnostic_levels(messages: &[&str]) -> Vec<log::Level> {
         .collect()
 }
 
-use crate::abel::{Entity, LeafType, Link, LinkArrow};
+use crate::abel::{Entity, EntityPosition, LeafType, Link, LinkArrow};
 use crate::cucadiagram::CucaDiagram;
 use crate::json::JsonValue;
 use crate::klimt::color::colors::ColorType;
@@ -467,6 +467,14 @@ fn add_node(
     c.nodes.push((ent.clone(), node));
 }
 
+/// The width the layout reserves for a node: a port box is as wide as its label.
+fn layout_width(n: &SvekNode, sb: &dyn StringBounder) -> f64 {
+    n.image()
+        .as_any()
+        .downcast_ref::<crate::svek::image_port::EntityImagePort>()
+        .map_or_else(|| n.width(), |port| port.layout_width(sb).max(n.width()))
+}
+
 fn group_core_name(g: &Entity) -> String {
     format!("z{}", g.uid())
 }
@@ -486,7 +494,7 @@ fn node_dot(n: &SvekNode, sb: &dyn StringBounder) -> String {
     format!(
         "{} [shape=box,label=\"\",width={},height={}];\n",
         n.uid(),
-        java_f64(java_round(n.width()) / 72.0),
+        java_f64(java_round(layout_width(n, sb)) / 72.0),
         java_f64(java_round(n.height()) / 72.0)
     )
 }
@@ -501,10 +509,53 @@ fn dot_port(uid: String, port: Option<&str>, is_group: bool) -> String {
     }
 }
 
+/// What belongs directly to one level of the graph, in the order the dot pipeline writes it: empty packages come
+/// first at the root and last inside a cluster.
+fn level_leaves(leaves: &[Entity], is_root: bool) -> Vec<Entity> {
+    let (empty, other): (Vec<Entity>, Vec<Entity>) = leaves
+        .iter()
+        .cloned()
+        .partition(|e| e.leaf_type() == Some(LeafType::EmptyPackage));
+    if is_root {
+        [empty, other].concat()
+    } else {
+        [other, empty].concat()
+    }
+}
+
+/// Writes the leaves of a level: first the start nodes of its inverted links (`Cluster.printCluster1`), the last such
+/// link giving the first node, then the others.
+fn leaves_dot(
+    out: &mut String,
+    leaves: &[Entity],
+    nodes: &[(Entity, SvekNode)],
+    edges: &[(Link, EdgeTexts)],
+    sb: &dyn StringBounder,
+) {
+    let mut starts: Vec<Entity> = Vec::new();
+    for (link, _) in edges {
+        if !link.is_inverted() {
+            continue;
+        }
+        let start = link.entity1();
+        if start.entity_position() == EntityPosition::Normal && leaves.contains(&start) {
+            starts.retain(|e| *e != start);
+            starts.insert(0, start);
+        }
+    }
+    let others = leaves.iter().filter(|l| !starts.contains(l));
+    for leaf in starts.iter().chain(others) {
+        if let Some((_, n)) = nodes.iter().find(|(e, _)| e == leaf) {
+            out.push_str(&node_dot(n, sb));
+        }
+    }
+}
+
 fn group_dot(
     out: &mut String,
     g: &GroupNode,
     nodes: &[(Entity, SvekNode)],
+    edges: &[(Link, EdgeTexts)],
     core_groups: &[Entity],
     sb: &dyn StringBounder,
 ) {
@@ -527,13 +578,9 @@ fn group_dot(
         margin = margin.max(20);
     }
     out.push_str(&format!("margin={margin};\n"));
-    for leaf in &g.leaves {
-        if let Some((_, n)) = nodes.iter().find(|(e, _)| e == leaf) {
-            out.push_str(&node_dot(n, sb));
-        }
-    }
+    leaves_dot(out, &level_leaves(&g.leaves, false), nodes, edges, sb);
     for child in &g.children {
-        group_dot(out, child, nodes, core_groups, sb);
+        group_dot(out, child, nodes, edges, core_groups, sb);
     }
     if core_groups.contains(&g.group) {
         out.push_str(&format!(
@@ -542,6 +589,91 @@ fn group_dot(
         ));
     }
     out.push_str("}\n");
+}
+
+fn exported_leaves(groups: &[GroupNode], out: &mut Vec<Entity>) {
+    for g in groups {
+        out.extend(g.leaves.iter().cloned());
+        exported_leaves(&g.children, out);
+    }
+}
+
+/// Indexes of the links of length 1 between two leaves, which the dot pipeline writes before the clusters
+/// (`Bibliotekon.addLine`): a link with a label, a note or a direction arrow goes before the first plain link joining
+/// the same entities.
+fn early_links(edges: &[(Link, EdgeTexts)], leaves: &[Entity]) -> Vec<usize> {
+    let has_text = |l: &Link| {
+        !l.label().is_null() || l.note().is_some() || l.link_arrow() != LinkArrow::NoneOrSeveral
+    };
+    let mut early: Vec<usize> = Vec::new();
+    for (i, (link, _)) in edges.iter().enumerate() {
+        let (a, b) = (link.entity1(), link.entity2());
+        if link.length() != 1
+            || a.is_group()
+            || b.is_group()
+            || !leaves.contains(&a)
+            || !leaves.contains(&b)
+        {
+            continue;
+        }
+        let before = has_text(link)
+            .then(|| {
+                early.iter().position(|&k| {
+                    let other = &edges[k].0;
+                    !has_text(other) && link.same_connections(other)
+                })
+            })
+            .flatten();
+        match before {
+            Some(at) => early.insert(at, i),
+            None => early.push(i),
+        }
+    }
+    early
+}
+
+/// A link between a `portout` and a node inside its own container, which must not rank the port above it.
+fn is_portout_to_own_content(link: &Link) -> bool {
+    let to_content = |port: Entity, other: Entity| {
+        if port.is_group()
+            || other.is_group()
+            || port.entity_position() != EntityPosition::Portout
+            || other.entity_position() != EntityPosition::Normal
+        {
+            return false;
+        }
+        let container = port.parent_container();
+        let mut parent = other.parent_container();
+        while let Some(p) = parent {
+            if Some(&p) == container.as_ref() {
+                return true;
+            }
+            parent = p.parent_container();
+        }
+        false
+    };
+    to_content(link.entity1(), link.entity2()) || to_content(link.entity2(), link.entity1())
+}
+
+/// Invisible edges keeping every `portout` below the content of its cluster: its plain leaves and every leaf of the
+/// nested clusters (`addPortRankingEdges`).
+fn port_ranking_dot(out: &mut String, groups: &[GroupNode], nodes: &[(Entity, SvekNode)]) {
+    let uid = |e: &Entity| nodes.iter().find(|(x, _)| x == e).map(|(_, n)| n.uid());
+    for g in groups {
+        let at = |p: EntityPosition| g.leaves.iter().filter(move |e| e.entity_position() == p);
+        let mut content: Vec<Entity> = at(EntityPosition::Normal).cloned().collect();
+        exported_leaves(&g.children, &mut content);
+        for port in at(EntityPosition::Portout) {
+            for inside in &content {
+                if let (Some(a), Some(b)) = (uid(inside), uid(port)) {
+                    out.push_str(&format!(
+                        "{a} -> {b} [style=invis,arrowhead=none,minlen=1];\n"
+                    ));
+                }
+            }
+        }
+        port_ranking_dot(out, &g.children, nodes);
+    }
 }
 
 fn dot_endpoint(e: &Entity, nodes: &[(Entity, SvekNode)]) -> Option<String> {
@@ -558,7 +690,7 @@ fn build_dot(
     edges: &[(Link, EdgeTexts)],
     sb: &dyn StringBounder,
     spacing: Spacing,
-) -> String {
+) -> (String, Vec<usize>) {
     let mut out = String::from("digraph g {\n");
     if skin.is_state_diagram() {
         out.push_str("margin=16;\n");
@@ -608,21 +740,38 @@ fn build_dot(
             }
         }
     }
-    for leaf in &collected.root_leaves {
-        if let Some((_, n)) = nodes.iter().find(|(e, _)| e == leaf) {
-            out.push_str(&node_dot(n, sb));
-        }
-    }
-    for g in &collected.groups {
-        group_dot(&mut out, g, nodes, &core_groups, sb);
-    }
-    for (link, texts) in edges {
-        let (Some(a), Some(b)) = (
-            dot_endpoint(&link.entity1(), nodes),
-            dot_endpoint(&link.entity2(), nodes),
-        ) else {
-            continue;
+    let endpoints = |i: usize| {
+        let link = &edges[i].0;
+        Some((
+            dot_endpoint(&link.entity1(), nodes)?,
+            dot_endpoint(&link.entity2(), nodes)?,
+        ))
+    };
+    let mut leaves = collected.root_leaves.clone();
+    exported_leaves(&collected.groups, &mut leaves);
+    let early = early_links(edges, &leaves);
+    let root = level_leaves(&collected.root_leaves, true);
+    // the order of creation breaks ties in the layout, so it is the order of the dot pipeline: the start nodes of
+    // inverted links of the root, the short links between leaves, the other nodes and the clusters, the other links
+    let mut root_starts = String::new();
+    let starts: Vec<Entity> = root
+        .iter()
+        .filter(|e| {
+            e.entity_position() == EntityPosition::Normal
+                && edges
+                    .iter()
+                    .any(|(l, _)| l.is_inverted() && l.entity1() == **e)
+        })
+        .cloned()
+        .collect();
+    leaves_dot(&mut root_starts, &starts, nodes, edges, sb);
+    out.push_str(&root_starts);
+    let mut order: Vec<usize> = Vec::new();
+    let edge_dot = |out: &mut String, order: &mut Vec<usize>, i: usize| {
+        let Some((a, b)) = endpoints(i) else {
+            return;
         };
+        let (link, texts) = &edges[i];
         let mut attrs = format!("arrowtail=none,arrowhead=none,minlen={}", link.length() - 1);
         for (name, block) in [
             ("label", &texts.label),
@@ -647,10 +796,26 @@ fn build_dot(
         };
         let a = dot_port(a, port1.as_deref(), link.entity1().is_group());
         let b = dot_port(b, port2.as_deref(), link.entity2().is_group());
+        if is_portout_to_own_content(link) {
+            attrs.push_str(",constraint=false");
+        }
         out.push_str(&format!("{a} -> {b} [{attrs}];\n"));
+        order.push(i);
+    };
+    for &i in &early {
+        edge_dot(&mut out, &mut order, i);
     }
+    let rest: Vec<Entity> = root.into_iter().filter(|e| !starts.contains(e)).collect();
+    leaves_dot(&mut out, &rest, nodes, edges, sb);
+    for g in &collected.groups {
+        group_dot(&mut out, g, nodes, edges, &core_groups, sb);
+    }
+    for i in (0..edges.len()).filter(|i| !early.contains(i)) {
+        edge_dot(&mut out, &mut order, i);
+    }
+    port_ranking_dot(&mut out, &collected.groups, nodes);
     out.push('}');
-    out
+    (out, order)
 }
 
 /// Draws the label of a port on the outside of its cluster (`EntityImagePort.upPosition`).
@@ -758,6 +923,33 @@ fn layout(
 
 /// Lays out the whole diagram, or the content of `root` when it is a nested
 /// sub-layout (`CucaDiagramFileMakerSmetana` with a non-root group).
+/// Graphviz clips an edge at the box of a node: bring the ends on a widened port back onto its marker.
+fn clamp_to_ports(
+    path: &mut DotPath,
+    link: &Link,
+    placed: &[(Entity, SvekNode, Point, Dimension)],
+) {
+    let marker = |e: Entity| {
+        placed
+            .iter()
+            .find(|(x, n, _, _)| {
+                *x == e
+                    && n.image()
+                        .as_any()
+                        .is::<crate::svek::image_port::EntityImagePort>()
+            })
+            .map(|(_, _, c, d)| (c.0 - d.width / 2.0, c.0 + d.width / 2.0))
+    };
+    if let Some((min, max)) = marker(link.entity1()) {
+        let x = path.start_point().0;
+        path.move_start_point(x.clamp(min, max) - x, 0.0);
+    }
+    if let Some((min, max)) = marker(link.entity2()) {
+        let x = path.end_point().0;
+        path.move_end_point(x.clamp(min, max) - x, 0.0);
+    }
+}
+
 fn layout_from(
     cuca: &CucaDiagram,
     skin: &SkinParam,
@@ -814,7 +1006,7 @@ fn layout_from(
     if c.nodes.is_empty() && c.groups.is_empty() {
         return None;
     }
-    let dot = build_dot(skin, &c, &edges, &**sb, spacing);
+    let (dot, order) = build_dot(skin, &c, &edges, &**sb, spacing);
     log::debug!("dot input:\n{dot}");
     let json = match render_dot(&dot, "json") {
         Ok(j) => j,
@@ -862,11 +1054,17 @@ fn layout_from(
                 }
             }
         }
+        // a port box may be wider than its marker: the marker stays centred in it, where the edges attach
+        let width = if layout_width(node, &**sb) > node.width() {
+            node.width()
+        } else {
+            max_x - min_x
+        };
         placed.push((
             ent.clone(),
             node.clone(),
             pos,
-            Dimension::new(max_x - min_x, max_y - min_y),
+            Dimension::new(width, max_y - min_y),
         ));
     }
     // Graphviz gives no bounding box to a cluster that holds nothing (`package foo { }`, or a C4
@@ -901,17 +1099,17 @@ fn layout_from(
     }
     let json_edges = doc.get("edges");
     let mut laid = Vec::new();
-    let mut idx = 0usize;
-    for (link, texts) in edges {
-        if dot_endpoint(&link.entity1(), &c.nodes).is_none()
-            || dot_endpoint(&link.entity2(), &c.nodes).is_none()
-        {
+    // the layout lists the edges in the order they were written, the drawing keeps the order of the source
+    for (i, (link, texts)) in edges.into_iter().enumerate() {
+        let Some(idx) = order.iter().position(|&k| k == i) else {
             continue;
-        }
+        };
         let je = json_edges.and_then(|e| e.get(idx));
-        idx += 1;
         let prop = |k: &str| je.and_then(|e| e.get(k)).and_then(JsonValue::as_str);
-        let path = prop("pos").and_then(parse_spline);
+        let mut path = prop("pos").and_then(parse_spline);
+        if let Some(path) = &mut path {
+            clamp_to_ports(path, &link, &placed);
+        }
         laid.push(LaidEdge {
             hidden: cuca.is_link_hidden(&link),
             link,

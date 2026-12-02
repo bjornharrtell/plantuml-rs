@@ -66,6 +66,11 @@ impl EntityImagePort {
         }
     }
 
+    /// Width the layout reserves for the port: its marker, widened to its label (`SvekNode.getLayoutWidth`).
+    pub fn layout_width(&self, sb: &dyn StringBounder) -> f64 {
+        self.desc.calculate_dimension(sb).width.max(RADIUS * 2.0)
+    }
+
     /// Tells whether the label must be drawn above the square (`upPosition`).
     pub fn set_up(&self, up: bool) {
         self.up.set(up);
