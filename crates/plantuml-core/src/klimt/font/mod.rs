@@ -412,7 +412,7 @@ fn decode_block(data: &[u8]) -> Vec<u8> {
     if data.len() != 1 && data.len() < 256 {
         let mut out = vec![0u8; 256];
         let mut idx = 0;
-        for pair in data.chunks_exact(2) {
+        for pair in data.as_chunks::<2>().0 {
             for _ in 0..pair[0] {
                 if idx < 256 {
                     out[idx] = pair[1];

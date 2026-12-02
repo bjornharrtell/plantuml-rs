@@ -106,7 +106,7 @@ fn face(r: &mut Reader) -> FaceMetrics {
     let advances = r.section();
     let mut offsets = Vec::with_capacity(ranges.len() / 2);
     let mut off = 0usize;
-    for c in ranges.chunks_exact(2) {
+    for c in ranges.as_chunks::<2>().0 {
         offsets.push(off);
         off += usize::from(c[1]) - usize::from(c[0]) + 1;
     }
@@ -126,7 +126,7 @@ fn face(r: &mut Reader) -> FaceMetrics {
 fn decode_block(data: Vec<u16>) -> Vec<u8> {
     if data.len() != 1 && data.len() < 256 {
         let mut out = Vec::with_capacity(256);
-        for p in data.chunks_exact(2) {
+        for p in data.as_chunks::<2>().0 {
             out.extend(std::iter::repeat_n(p[1] as u8, usize::from(p[0])));
         }
         out

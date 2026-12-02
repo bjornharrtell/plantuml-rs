@@ -532,7 +532,7 @@ impl SvgGraphics {
             self.add_shadow_filter(&mut e, shadow);
             self.current().push(e);
         }
-        for p in points.chunks_exact(2) {
+        for p in points.as_chunks::<2>().0 {
             self.ensure_visible(p[0] + 2.0 * shadow, p[1] + 2.0 * shadow);
         }
     }

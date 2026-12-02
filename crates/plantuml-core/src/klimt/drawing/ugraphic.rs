@@ -1045,7 +1045,12 @@ impl UGraphic {
     fn draw_polygon(&self, p: &UPolygon, x: f64, y: f64) {
         let pts: Vec<f64> = p.points.iter().flat_map(|&(a, b)| [a + x, b + y]).collect();
         if let Some(clip) = self.param.clip {
-            if pts.chunks_exact(2).any(|c| !clip.is_inside(c[0], c[1])) {
+            if pts
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|c| !clip.is_inside(c[0], c[1]))
+            {
                 return;
             }
         }
