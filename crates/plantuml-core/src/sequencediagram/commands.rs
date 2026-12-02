@@ -595,6 +595,31 @@ where
 
 fn lifeline_commands() -> Vec<Cmd> {
     let mut cmds: Vec<Cmd> = Vec::new();
+    // `hide [<<x>>|participant] stereotype` (`CommandHideShowByGender` on a sequence diagram)
+    cmds.push(simple(
+        IRegex::concat(vec![
+            IRegex::start(),
+            IRegex::named("HIDE", "(hide|show)"),
+            IRegex::space_one_or_more(),
+            IRegex::optional(IRegex::group(vec![
+                IRegex::named("GENDER", r#"([%pLN_.]+|[%g][^%g]+[%g]|\<\<.*\>\>)"#),
+                IRegex::space_one_or_more(),
+            ])),
+            IRegex::leaf("stereotypes?"),
+            IRegex::end(),
+        ]),
+        |d, _, arg| {
+            let show = arg
+                .get("HIDE", 0)
+                .is_some_and(|h| h.eq_ignore_ascii_case("show"));
+            // `participant` and the like name a kind, which selects every participant
+            let target = arg
+                .get("GENDER", 0)
+                .filter(|g| ParticipantType::parse(g).is_none());
+            d.stereotype_visibility.add(target, show);
+            CommandExecutionResult::ok()
+        },
+    ));
     cmds.push(simple(
         IRegex::concat(vec![
             IRegex::start(),

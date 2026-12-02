@@ -41,6 +41,7 @@ pub struct SequenceDiagram {
     count_newpage: usize,
     pub autoactivate: bool,
     hidden_portions: BTreeSet<EntityPortion>,
+    pub stereotype_visibility: model::StereotypeVisibility,
     link_anchors: Vec<LinkAnchor>,
 }
 
@@ -68,6 +69,7 @@ impl SequenceDiagram {
             count_newpage: 0,
             autoactivate: false,
             hidden_portions: BTreeSet::new(),
+            stereotype_visibility: Default::default(),
             link_anchors: Vec::new(),
         }
     }
@@ -731,6 +733,7 @@ impl CommandDiagram for SequenceDiagram {
         let hidden = self.hidden_portions.clone();
         for p in &mut self.participants {
             p.set_hidden_portions(hidden.clone());
+            p.set_stereotype_visibility(self.stereotype_visibility.clone());
         }
     }
 }

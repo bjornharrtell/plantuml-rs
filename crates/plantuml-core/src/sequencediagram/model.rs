@@ -3,9 +3,11 @@
 use crate::klimt::color::colors::Colors;
 use crate::klimt::color::HColor;
 use crate::klimt::creole::display::Display;
+use crate::klimt::creole::display::DisplayLine;
 use crate::klimt::fashion::Fashion;
 use crate::klimt::geom::HorizontalAlignment;
 use crate::skin::arrow::ArrowConfiguration;
+use crate::stereo::Guillemet;
 use crate::stereo::Stereotype;
 use crate::style::queries as q;
 use crate::style::{MergeStrategy, PName, Style, StyleBuilder, StyleQuery};
@@ -56,6 +58,39 @@ impl ParticipantType {
     }
 }
 
+/// Ordered hide/show rules for the stereotype portion (`StereotypeVisibility`). A later rule overrides an earlier
+/// one for the labels it matches, so `hide stereotype` then `show <<x>> stereotype` keeps a single one visible.
+#[derive(Debug, Clone, Default)]
+pub struct StereotypeVisibility {
+    rules: Vec<(Option<String>, bool)>,
+}
+
+impl StereotypeVisibility {
+    /// `target` is `None` for every stereotype, `<<x>>` for a label, else a participant code or name.
+    pub fn add(&mut self, target: Option<&str>, show: bool) {
+        let target = target.map(|t| {
+            if t.starts_with("<<") {
+                t.to_string()
+            } else {
+                t.trim_matches('"').to_string()
+            }
+        });
+        self.rules.push((target, show));
+    }
+
+    fn is_label_shown(&self, label: &str, code: &str, name: &str) -> bool {
+        self.rules
+            .iter()
+            .rev()
+            .find(|(target, _)| match target {
+                None => true,
+                Some(t) if t.starts_with("<<") => t == label,
+                Some(t) => t == code || t == name,
+            })
+            .is_none_or(|(_, show)| *show)
+    }
+}
+
 /// Parts of an entity that can be hidden (`EntityPortion`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntityPortion {
@@ -78,6 +113,7 @@ pub struct Participant {
     stereotype: Option<Stereotype>,
     stereotype_position_top: bool,
     hidden_portions: BTreeSet<EntityPortion>,
+    stereotype_visibility: StereotypeVisibility,
     pub order: i32,
     style_builder: StyleBuilder,
     pub location: Option<LineLocation>,
@@ -111,6 +147,7 @@ impl Participant {
             stereotype: None,
             stereotype_position_top: true,
             hidden_portions,
+            stereotype_visibility: StereotypeVisibility::default(),
             order,
             style_builder,
             location,
@@ -154,17 +191,50 @@ impl Participant {
         } else {
             self.display.clone()
         };
-        if let Some(st) = &self.stereotype {
-            if !self.hidden_portions.contains(&EntityPortion::Stereotype) {
-                let line = crate::klimt::creole::display::DisplayLine::Stereotype(st.clone());
-                result = if self.stereotype_position_top {
-                    result.add_first(line)
-                } else {
-                    result.add(line)
-                };
-            }
+        if let Some(line) = self.visible_stereotype() {
+            result = if self.stereotype_position_top {
+                result.add_first(line)
+            } else {
+                result.add(line)
+            };
         }
         result
+    }
+
+    /// The stereotype line after the hide/show filters (`visibleStereotypeText`).
+    fn visible_stereotype(&self) -> Option<DisplayLine> {
+        let st = self.stereotype.as_ref()?;
+        if self.hidden_portions.contains(&EntityPortion::Stereotype) {
+            return None;
+        }
+        let name = self
+            .display
+            .lines()
+            .first()
+            .map(DisplayLine::text)
+            .unwrap_or_default();
+        let shown = |label: &str| {
+            self.stereotype_visibility
+                .is_label_shown(label, &self.code, &name)
+        };
+        let labels = st.labels(Guillemet::DoubleComparator);
+        if labels.is_empty() {
+            return shown(&st.to_string()).then(|| DisplayLine::Stereotype(st.clone()));
+        }
+        let kept: Vec<&str> = labels
+            .iter()
+            .map(String::as_str)
+            .filter(|l| shown(l))
+            .collect();
+        if kept.len() == labels.len() {
+            // an untouched stereotype stays the original object
+            return Some(DisplayLine::Stereotype(st.clone()));
+        }
+        (!kept.is_empty()).then(|| DisplayLine::Text(kept.join(" ")))
+    }
+
+    pub fn set_stereotype_visibility(&mut self, visibility: StereotypeVisibility) {
+        self.stereotype_visibility = visibility;
     }
 
     pub fn set_hidden_portions(&mut self, hidden: BTreeSet<EntityPortion>) {
@@ -1041,3 +1111,20 @@ pub struct LinkAnchor {
 
 /// Placement hint kept for notes over several participants.
 pub const DEFAULT_ALIGNMENT: HorizontalAlignment = HorizontalAlignment::Left;
+
+#[cfg(test)]
+mod visibility_tests {
+    use super::StereotypeVisibility;
+
+    #[test]
+    fn later_rules_override_earlier_ones() {
+        let mut v = StereotypeVisibility::default();
+        assert!(v.is_label_shown("<<a>>", "A", "Alice"));
+        v.add(None, false);
+        v.add(Some("<<a>>"), true);
+        assert!(v.is_label_shown("<<a>>", "A", "Alice"));
+        assert!(!v.is_label_shown("<<b>>", "A", "Alice"));
+        v.add(Some("\"Alice\""), true);
+        assert!(v.is_label_shown("<<b>>", "A", "Alice"));
+    }
+}
