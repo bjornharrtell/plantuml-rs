@@ -1,5 +1,6 @@
 //! Commands of chart diagrams (`chart/command`).
 
+use super::data::{parse_list_item, CartesianData};
 use super::{
     AnnotationX, ChartAnnotation, ChartAxis, ChartDiagram, ChartSeries, GridMode, LabelPosition,
     LegendPosition, MarkerShape, Orientation, SeriesType, StackMode,
@@ -26,8 +27,29 @@ fn optional_stereotype() -> IRegex {
     IRegex::optional(IRegex::named("STEREO", r"(<<.+?>>)"))
 }
 
-fn optional_name() -> IRegex {
-    IRegex::optional(IRegex::named("NAME", r#""([^"]+)""#))
+/// The optional name of a series: quoted, or a single word separated from the keyword by a blank
+/// (`ChartSeriesName.regex`). The word is not one of `keywords` (`pie labels` has no name).
+fn optional_name_except(keywords: &[&str]) -> IRegex {
+    let exclude = if keywords.is_empty() {
+        String::new()
+    } else {
+        format!("(?!(?:{})(?![\\p{{L}}0-9_.\\-]))", keywords.join("|"))
+    };
+    IRegex::optional(IRegex::or(vec![
+        IRegex::named("NAME", r#""([^"]+)""#),
+        IRegex::group(vec![
+            IRegex::space_one_or_more(),
+            IRegex::named(
+                "NAMEWORD",
+                &format!("{exclude}([\\p{{L}}0-9_][\\p{{L}}0-9_.\\-]*)"),
+            ),
+        ]),
+    ]))
+}
+
+/// The data of a series between brackets, braces or parentheses (`ChartDataItems.BRACKETED`).
+fn series_data() -> IRegex {
+    IRegex::named("DATA", r"([\[\{\(].*[\]\}\)])")
 }
 
 fn data() -> IRegex {
@@ -75,64 +97,6 @@ fn unquote(label: &str) -> String {
     } else {
         label.to_string()
     }
-}
-
-/// Values where an empty entry is a gap (`null`), as for bars and lines.
-fn parse_values_with_gaps(data: Option<&str>) -> Option<Vec<Option<f64>>> {
-    let Some(data) = data.filter(|d| !d.trim().is_empty()) else {
-        return Some(Vec::new());
-    };
-    java_split(data, ",")
-        .into_iter()
-        .map(|part| {
-            let part = part.trim();
-            if part.is_empty() {
-                Some(None)
-            } else {
-                part.parse::<f64>().ok().map(Some)
-            }
-        })
-        .collect()
-}
-
-/// Values where every entry must be a number (`area` and `scatter`).
-fn parse_values(data: Option<&str>) -> Option<Vec<Option<f64>>> {
-    let Some(data) = data.filter(|d| !d.trim().is_empty()) else {
-        return Some(Vec::new());
-    };
-    java_split(data, ",")
-        .into_iter()
-        .map(|part| part.trim().parse::<f64>().ok().map(Some))
-        .collect()
-}
-
-/// Parses `(x, y), (x, y)` pairs into the two lists; `false` on any malformed pair.
-fn parse_coordinate_pairs(data: &str, xs: &mut Vec<f64>, ys: &mut Vec<Option<f64>>) -> bool {
-    if data.trim().is_empty() {
-        return false;
-    }
-    let cleaned: String = data.chars().filter(|c| !c.is_whitespace()).collect();
-    for pair in java_split(&cleaned, "),(") {
-        let trimmed = pair
-            .trim()
-            .trim_start_matches(['[', '('])
-            .trim_end_matches([']', ')']);
-        let coords = java_split(trimmed, ",");
-        if coords.len() != 2 {
-            return false;
-        }
-        match (
-            coords[0].trim().parse::<f64>(),
-            coords[1].trim().parse::<f64>(),
-        ) {
-            (Ok(x), Ok(y)) => {
-                xs.push(x);
-                ys.push(Some(y));
-            }
-            _ => return false,
-        }
-    }
-    true
 }
 
 /// Custom ticks `value:"label", ...`; `None` when the format is wrong.
@@ -189,37 +153,39 @@ fn apply_series_options(
 
 fn series_name(arg: &RegexResult, prefix: &str, count: usize) -> String {
     arg.get("NAME", 0)
+        .or_else(|| arg.get("NAMEWORD", 0))
         .map_or_else(|| format!("{prefix}{count}"), str::to_string)
 }
 
-/// Builds a series from `[values]` or from `(x, y)` pairs, with the given error texts.
-fn series_from_data(
-    name: &str,
+/// Builds a bar, line, area or scatter from its data, with the options written after it.
+fn cartesian_series(
+    d: &ChartDiagram,
+    arg: &RegexResult,
     series_type: SeriesType,
-    data: &str,
-    kind: &str,
-    strict: bool,
+    prefix: &str,
+    pairs_allowed: bool,
 ) -> Result<ChartSeries, CommandExecutionResult> {
-    if data.contains('(') {
-        let mut xs = Vec::new();
-        let mut ys = Vec::new();
-        if !parse_coordinate_pairs(data, &mut xs, &mut ys) {
-            return Err(CommandExecutionResult::error(format!(
-                "Invalid coordinate pair format in {kind} data"
-            )));
-        }
-        return Ok(ChartSeries::with_pairs(name, series_type, xs, ys));
-    }
-    let values = if strict {
-        parse_values(Some(data))
+    let parsed = CartesianData::parse(arg.get("DATA", 0), pairs_allowed)
+        .map_err(CommandExecutionResult::error)?;
+    let name = series_name(arg, prefix, d.series_count());
+    let mut series = if parsed.pairs {
+        ChartSeries::with_pairs(&name, series_type, parsed.x_values, parsed.values)
     } else {
-        parse_values_with_gaps(Some(data))
+        ChartSeries::new(&name, series_type, parsed.values)
     };
-    match values {
-        Some(v) => Ok(ChartSeries::new(name, series_type, v)),
-        None => Err(CommandExecutionResult::error(format!(
-            "Invalid number format in {kind} data"
-        ))),
+    if parsed.keyed {
+        series.keys = Some(parsed.keys.into_iter().flatten().collect());
+    }
+    apply_series_options(&mut series, arg)?;
+    Ok(series)
+}
+
+/// Written without data, a series takes its values from the list items that follow it.
+fn finish_series(d: &mut ChartDiagram, arg: &RegexResult, series: ChartSeries) -> CommandExecutionResult {
+    if arg.get("DATA", 0).is_none() {
+        d.open_series(series)
+    } else {
+        d.add_series(series)
     }
 }
 
@@ -232,9 +198,9 @@ fn bar_command() -> Cmd {
             IRegex::space_zero_or_more(),
             optional_stereotype(),
             IRegex::space_zero_or_more(),
-            optional_name(),
+            optional_name_except(&[]),
             IRegex::space_zero_or_more(),
-            data(),
+            IRegex::optional(series_data()),
             IRegex::space_zero_or_more(),
             optional_color(),
             optional_word("LABELS", "(labels)"),
@@ -242,15 +208,11 @@ fn bar_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
-            let Some(values) = parse_values_with_gaps(arg.get("DATA", 0)) else {
-                return CommandExecutionResult::error("Invalid number format in bar data");
+            let series = match cartesian_series(d, arg, SeriesType::Bar, "bar", false) {
+                Ok(s) => s,
+                Err(e) => return e,
             };
-            let name = series_name(arg, "bar", d.series_count());
-            let mut series = ChartSeries::new(&name, SeriesType::Bar, values);
-            if let Err(e) = apply_series_options(&mut series, arg) {
-                return e;
-            }
-            d.add_series(series)
+            finish_series(d, arg, series)
         },
     )
 }
@@ -264,9 +226,9 @@ fn line_command() -> Cmd {
             IRegex::space_zero_or_more(),
             optional_stereotype(),
             IRegex::space_zero_or_more(),
-            optional_name(),
+            optional_name_except(&["v2", "y2", "labels", "interpolate", "connect"]),
             IRegex::space_zero_or_more(),
-            data(),
+            IRegex::optional(series_data()),
             IRegex::space_zero_or_more(),
             optional_color(),
             optional_word("V2", "([vy]2)"),
@@ -277,18 +239,13 @@ fn line_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
-            let name = series_name(arg, "line", d.series_count());
-            let data = arg.get("DATA", 0).unwrap_or("");
-            let mut series = match series_from_data(&name, SeriesType::Line, data, "line", false) {
+            let mut series = match cartesian_series(d, arg, SeriesType::Line, "line", true) {
                 Ok(s) => s,
                 Err(e) => return e,
             };
-            if let Err(e) = apply_series_options(&mut series, arg) {
-                return e;
-            }
             series.interpolate = arg.get("INTERPOLATE", 0).is_some();
             series.connect = arg.get("CONNECT", 0).is_some();
-            d.add_series(series)
+            finish_series(d, arg, series)
         },
     )
 }
@@ -302,9 +259,9 @@ fn area_command() -> Cmd {
             IRegex::space_zero_or_more(),
             optional_stereotype(),
             IRegex::space_zero_or_more(),
-            optional_name(),
+            optional_name_except(&["v2", "y2", "labels"]),
             IRegex::space_zero_or_more(),
-            data(),
+            IRegex::optional(series_data()),
             IRegex::space_zero_or_more(),
             optional_color(),
             optional_word("V2", "([vy]2)"),
@@ -313,15 +270,11 @@ fn area_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
-            let name = series_name(arg, "area", d.series_count());
-            let Some(values) = parse_values(arg.get("DATA", 0)) else {
-                return CommandExecutionResult::error("Invalid number format in area data");
+            let series = match cartesian_series(d, arg, SeriesType::Area, "area", false) {
+                Ok(s) => s,
+                Err(e) => return e,
             };
-            let mut series = ChartSeries::new(&name, SeriesType::Area, values);
-            if let Err(e) = apply_series_options(&mut series, arg) {
-                return e;
-            }
-            d.add_series(series)
+            finish_series(d, arg, series)
         },
     )
 }
@@ -335,9 +288,9 @@ fn scatter_command() -> Cmd {
             IRegex::space_zero_or_more(),
             optional_stereotype(),
             IRegex::space_zero_or_more(),
-            optional_name(),
+            optional_name_except(&["v2", "y2", "labels"]),
             IRegex::space_zero_or_more(),
-            data(),
+            IRegex::optional(series_data()),
             IRegex::space_zero_or_more(),
             optional_color(),
             optional_word("V2", "([vy]2)"),
@@ -347,22 +300,63 @@ fn scatter_command() -> Cmd {
             IRegex::end(),
         ],
         |d, arg| {
-            let name = series_name(arg, "scatter", d.series_count());
-            let data = arg.get("DATA", 0).unwrap_or("");
-            let mut series =
-                match series_from_data(&name, SeriesType::Scatter, data, "scatter", true) {
-                    Ok(s) => s,
-                    Err(e) => return e,
-                };
-            if let Err(e) = apply_series_options(&mut series, arg) {
-                return e;
-            }
+            let mut series = match cartesian_series(d, arg, SeriesType::Scatter, "scatter", true) {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
             series.marker_shape = match arg.get("MARKER", 0).map(str::to_lowercase).as_deref() {
                 Some("square") => MarkerShape::Square,
                 Some("triangle") => MarkerShape::Triangle,
                 _ => MarkerShape::Circle,
             };
-            d.add_series(series)
+            finish_series(d, arg, series)
+        },
+    )
+}
+
+/// A value of a series written without data, on a line of its own (`CommandChartItem`):
+/// `* Jan : 10`, `- Feb : 20` or `Mar: 30`.
+fn item_command() -> Cmd {
+    single(
+        vec![
+            IRegex::start(),
+            IRegex::space_zero_or_more(),
+            IRegex::or(vec![
+                IRegex::group(vec![
+                    IRegex::leaf("[*-]"),
+                    IRegex::space_one_or_more(),
+                    IRegex::named("BULLETED", "(.*?)"),
+                ]),
+                IRegex::named("KEYED", r"([^*\-\s].*:.*?)"),
+            ]),
+            IRegex::space_zero_or_more(),
+            IRegex::end(),
+        ],
+        |d, arg| {
+            let item = arg
+                .get("BULLETED", 0)
+                .or_else(|| arg.get("KEYED", 0))
+                .unwrap_or("");
+            match parse_list_item(item) {
+                Ok(parsed) => {
+                    if parsed.color.is_some() {
+                        return CommandExecutionResult::error(
+                            "A value of a bar, line, area or scatter cannot have a color of its own",
+                        );
+                    }
+                    d.add_item(parsed.key, parsed.value)
+                }
+                Err(e) => {
+                    let t = item.trim();
+                    if t.chars().next().is_some_and(super::data::is_opening) {
+                        CommandExecutionResult::error(
+                            "A coordinate pair cannot be written as a list item: write [(x, y), ...]",
+                        )
+                    } else {
+                        CommandExecutionResult::error(e)
+                    }
+                }
+            }
         },
     )
 }
@@ -665,5 +659,7 @@ pub fn commands() -> Vec<Cmd> {
         annotation_command(),
     ];
     cmds.extend(crate::command::common::common_commands());
+    // after every other command, so that a line such as `title Air: composition` keeps its meaning
+    cmds.push(item_command());
     cmds
 }

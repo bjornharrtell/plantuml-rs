@@ -1,6 +1,7 @@
 //! Chart diagrams (`chart` package): bar, line, area and scatter series on axes.
 
 mod commands;
+mod data;
 mod renderer;
 #[cfg(test)]
 mod tests;
@@ -202,6 +203,8 @@ pub struct ChartSeries {
     pub connect: bool,
     pub marker_shape: MarkerShape,
     pub stereotype: Option<Stereotype>,
+    /// Data written as `[key: value, ...]`: the key of each value.
+    pub keys: Option<Vec<String>>,
 }
 
 impl ChartSeries {
@@ -219,6 +222,7 @@ impl ChartSeries {
             connect: false,
             marker_shape: MarkerShape::Circle,
             stereotype: None,
+            keys: None,
         }
     }
 
@@ -239,6 +243,18 @@ impl ChartSeries {
         let mut s = self.clone();
         s.x_values = Some(x_values);
         s
+    }
+
+    /// The same series with other values and no keys (`withValues`).
+    pub fn with_values(&self, values: Vec<Option<f64>>) -> Self {
+        let mut s = self.clone();
+        s.values = values;
+        s.keys = None;
+        s
+    }
+
+    pub fn has_keys(&self) -> bool {
+        self.keys.is_some()
     }
 
     pub fn has_explicit_x_values(&self) -> bool {
@@ -282,6 +298,8 @@ pub struct ChartDiagram {
     stack_mode: StackMode,
     orientation: Orientation,
     annotations: Vec<ChartAnnotation>,
+    /// Index of the series written without data, which takes the list items that follow it.
+    open_series: Option<usize>,
 }
 
 impl ChartDiagram {
@@ -303,6 +321,7 @@ impl ChartDiagram {
             stack_mode: StackMode::Grouped,
             orientation: Orientation::Vertical,
             annotations: Vec::new(),
+            open_series: None,
         }
     }
 
@@ -312,22 +331,87 @@ impl ChartDiagram {
             .is_some_and(ChartSeries::has_explicit_x_values)
     }
 
-    fn max_value_count(&self) -> usize {
-        self.series
-            .iter()
-            .map(|s| s.values.len())
-            .max()
-            .unwrap_or(0)
-    }
-
-    /// Category names: the labels, or `1..n` for index-based series (`getCategories`).
+    /// Category names: the labels, else the keys of the series and then `n+1..` for the index-based ones
+    /// (`getCategories`).
     fn categories(&self, labels: &[String]) -> Vec<String> {
         if !labels.is_empty() || self.series.is_empty() || self.series[0].has_explicit_x_values() {
             return labels.to_vec();
         }
-        (1..=self.max_value_count())
-            .map(|i| i.to_string())
+        let mut categories: Vec<String> = Vec::new();
+        for s in &self.series {
+            for key in s.keys.iter().flatten() {
+                if !categories.contains(key) {
+                    categories.push(key.clone());
+                }
+            }
+        }
+        let count = self
+            .series
+            .iter()
+            .filter(|s| !s.has_keys())
+            .map(|s| s.values.len())
+            .max()
+            .unwrap_or(0);
+        for i in categories.len() + 1..=count {
+            categories.push(i.to_string());
+        }
+        categories
+    }
+
+    /// Keyed values put in the order of the categories, a missing category being a missing value (`alignKeys`).
+    fn align_keys(&self, categories: &[String]) -> Vec<ChartSeries> {
+        self.series
+            .iter()
+            .map(|s| {
+                let Some(keys) = &s.keys else {
+                    return s.clone();
+                };
+                let mut values = vec![None; categories.len()];
+                for (i, key) in keys.iter().enumerate() {
+                    if let Some(index) = categories.iter().position(|c| c == key) {
+                        values[index] = s.values[i];
+                    }
+                }
+                s.with_values(values)
+            })
             .collect()
+    }
+
+    /// The labels of the category axis: the h-axis, or the v-axis for a horizontal chart.
+    fn category_labels(&self) -> &[String] {
+        if self.orientation == Orientation::Horizontal {
+            &self.y_axis_labels
+        } else {
+            &self.x_axis_labels
+        }
+    }
+
+    /// Keys of a series must be categories of the category axis (`checkCartesianKeys`).
+    fn check_cartesian_keys(
+        &self,
+        keys: &[String],
+        labels: &[String],
+    ) -> Option<CommandExecutionResult> {
+        if self.orientation == Orientation::Vertical && !self.x_axis.auto_scale {
+            return Some(CommandExecutionResult::error(
+                "Keyed values (key: value) need h-axis categories, not an h-axis range",
+            ));
+        }
+        if !labels.is_empty() {
+            for key in keys {
+                if !labels.contains(key) {
+                    return Some(CommandExecutionResult::error(format!(
+                        "\"{key}\" is not in {}",
+                        if self.orientation == Orientation::Horizontal {
+                            "v-axis"
+                        } else {
+                            "h-axis"
+                        }
+                    )));
+                }
+            }
+        }
+        None
     }
 
     /// The h-axis actually used for drawing (`getHAxis`).
@@ -351,18 +435,18 @@ impl ChartDiagram {
     }
 
     /// Series with x positions spread over the h-axis range (`getPlottedSeries`).
-    fn plotted_series(&self) -> Vec<ChartSeries> {
+    fn plotted_series(&self, series: Vec<ChartSeries>) -> Vec<ChartSeries> {
         if self.x_axis.auto_scale
             || !self.x_axis_labels.is_empty()
-            || self.series.is_empty()
+            || series.is_empty()
             || self.has_coordinate_pairs()
         {
-            return self.series.clone();
+            return series;
         }
-        let count = self.max_value_count();
+        let count = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
         let min = self.x_axis.min;
         let max = self.x_axis.max;
-        self.series
+        series
             .iter()
             .map(|s| {
                 let xs: Vec<f64> = (0..s.values.len())
@@ -380,39 +464,41 @@ impl ChartDiagram {
     }
 
     /// The value axis as drawn: an automatic range is fitted to the values drawn against it (`getValueAxis`).
-    fn value_axis(&self, axis: &ChartAxis, secondary: bool) -> ChartAxis {
+    fn value_axis(&self, axis: &ChartAxis, secondary: bool, all: &[ChartSeries]) -> ChartAxis {
         if !axis.auto_scale {
             return axis.clone();
         }
         let on_axis = |s: &&ChartSeries| (s.use_secondary_axis && self.y2_axis.is_some()) == secondary;
-        let bars: Vec<&ChartSeries> = self
-            .series
+        let selected: Vec<&ChartSeries> = all.iter().filter(on_axis).collect();
+        let bars: Vec<&ChartSeries> = selected
             .iter()
-            .filter(on_axis)
+            .copied()
             .filter(|s| s.series_type == SeriesType::Bar)
             .collect();
-        let areas: Vec<&ChartSeries> = self
-            .series
+        let areas: Vec<&ChartSeries> = selected
             .iter()
-            .filter(on_axis)
+            .copied()
             .filter(|s| s.series_type == SeriesType::Area)
             .collect();
         let bar_tops = stack_tops(&bars, false);
         let area_tops = stack_tops(&areas, true);
         let mut min = f64::INFINITY;
         let mut max = f64::NEG_INFINITY;
-        for s in self.series.iter().filter(on_axis) {
+        let (mut bar_k, mut area_k) = (0, 0);
+        for s in selected {
+            let (stack, k) = match s.series_type {
+                SeriesType::Area => (Some(&area_tops), area_k),
+                SeriesType::Bar if self.stack_mode == StackMode::Stacked => (Some(&bar_tops), bar_k),
+                _ => (None, 0),
+            };
+            match s.series_type {
+                SeriesType::Area => area_k += 1,
+                SeriesType::Bar => bar_k += 1,
+                _ => {}
+            }
             for (i, v) in s.values.iter().enumerate() {
                 let Some(value) = *v else { continue };
-                let reached = if s.series_type == SeriesType::Area {
-                    let k = areas.iter().position(|a| std::ptr::eq(*a, s)).unwrap_or(0);
-                    area_tops[k][i].unwrap_or(value)
-                } else if s.series_type == SeriesType::Bar && self.stack_mode == StackMode::Stacked {
-                    let k = bars.iter().position(|a| std::ptr::eq(*a, s)).unwrap_or(0);
-                    bar_tops[k][i].unwrap_or(value)
-                } else {
-                    value
-                };
+                let reached = stack.map_or(value, |t| t[k][i].unwrap_or(value));
                 min = min.min(reached);
                 max = max.max(reached);
             }
@@ -454,15 +540,22 @@ impl ChartDiagram {
     fn renderer(&self, skin: &Rc<SkinParam>) -> ChartRenderer {
         let h_axis = self.h_axis();
         if self.orientation == Orientation::Horizontal {
+            let categories = self.categories(&self.y_axis_labels);
+            let resolved = self.align_keys(&categories);
+            let value_axis = if self.has_coordinate_pairs() {
+                h_axis.clone()
+            } else {
+                self.value_axis(&self.x_axis, false, &resolved)
+            };
             return ChartRenderer {
                 skin: skin.clone(),
-                x_axis_labels: self.categories(&self.y_axis_labels),
+                x_axis_labels: categories,
                 x_axis_title: Some(self.y_axis.title.clone()),
                 x_axis_tick_spacing: None,
                 x_axis_label_position: self.x_axis_label_position,
-                series: self.series.clone(),
-                x_axis: h_axis.clone(),
-                y_axis: h_axis,
+                series: resolved,
+                x_axis: h_axis,
+                y_axis: value_axis,
                 y2_axis: None,
                 legend_position: self.legend_position,
                 x_grid_mode: self.y_grid_mode,
@@ -482,16 +575,20 @@ impl ChartDiagram {
         } else {
             self.x_axis_labels.clone()
         };
+        let resolved = self.align_keys(&categories);
         ChartRenderer {
             skin: skin.clone(),
             x_axis_labels: categories,
             x_axis_title: h_title,
             x_axis_tick_spacing: self.x_axis_tick_spacing,
             x_axis_label_position: self.x_axis_label_position,
-            series: self.plotted_series(),
+            y_axis: self.value_axis(&self.y_axis, false, &resolved),
+            y2_axis: self
+                .y2_axis
+                .as_ref()
+                .map(|a| self.value_axis(a, true, &resolved)),
+            series: self.plotted_series(resolved),
             x_axis: h_axis,
-            y_axis: self.value_axis(&self.y_axis, false),
-            y2_axis: self.y2_axis.as_ref().map(|a| self.value_axis(a, true)),
             legend_position: self.legend_position,
             x_grid_mode: self.x_grid_mode,
             y_grid_mode: self.y_grid_mode,
@@ -506,6 +603,15 @@ impl ChartDiagram {
             return CommandExecutionResult::error(
                 "Coordinate pair notation requires numeric h-axis (e.g., h-axis \"x\" -5 --> 5), not categorical labels",
             );
+        }
+        if self.orientation == Orientation::Vertical {
+            for s in &self.series {
+                if let Some(keys) = &s.keys {
+                    if let Some(error) = self.check_cartesian_keys(keys, &labels) {
+                        return error;
+                    }
+                }
+            }
         }
         self.x_axis_labels = labels;
         CommandExecutionResult::ok()
@@ -558,6 +664,15 @@ impl ChartDiagram {
     }
 
     pub fn set_y_axis_labels(&mut self, labels: Vec<String>) -> CommandExecutionResult {
+        if self.orientation == Orientation::Horizontal {
+            for s in &self.series {
+                if let Some(keys) = &s.keys {
+                    if let Some(error) = self.check_cartesian_keys(keys, &labels) {
+                        return error;
+                    }
+                }
+            }
+        }
         self.y_axis_labels = labels;
         CommandExecutionResult::ok()
     }
@@ -583,6 +698,7 @@ impl ChartDiagram {
 
     /// Adds a series after checking it against the ones already declared (`addSeries`).
     pub fn add_series(&mut self, series: ChartSeries) -> CommandExecutionResult {
+        self.open_series = None;
         if series.has_explicit_x_values() {
             if series.series_type != SeriesType::Line && series.series_type != SeriesType::Scatter {
                 return CommandExecutionResult::error(
@@ -617,17 +733,59 @@ impl ChartDiagram {
                     ));
                 }
             }
-            for &x in &xs {
-                self.x_axis.include_value(x);
+        } else {
+            if let Some(keys) = &series.keys {
+                if let Some(error) = self.check_cartesian_keys(keys, self.category_labels()) {
+                    return error;
+                }
             }
-        } else if let Some(first) = self.series.first() {
-            if first.has_explicit_x_values() != series.has_explicit_x_values() {
-                return CommandExecutionResult::error(
-                    "All series must use the same data format (either all coordinate pairs or all index-based)",
-                );
+            if let Some(first) = self.series.first() {
+                if first.has_explicit_x_values() != series.has_explicit_x_values() {
+                    return CommandExecutionResult::error(
+                        "All series must use the same data format (either all coordinate pairs or all index-based)",
+                    );
+                }
             }
         }
         self.series.push(series);
+        CommandExecutionResult::ok()
+    }
+
+    /// Adds a series written without data: the list items that follow give its values (`openSeries`).
+    pub fn open_series(&mut self, series: ChartSeries) -> CommandExecutionResult {
+        if self.has_coordinate_pairs() {
+            return CommandExecutionResult::error(
+                "All series must use the same data format (either all coordinate pairs or all index-based)",
+            );
+        }
+        self.series.push(series);
+        self.open_series = Some(self.series.len() - 1);
+        CommandExecutionResult::ok()
+    }
+
+    /// Adds a value written on a list line to the open series (`addItem`).
+    pub fn add_item(&mut self, key: Option<String>, value: Option<f64>) -> CommandExecutionResult {
+        let Some(index) = self.open_series else {
+            return CommandExecutionResult::error(
+                "A list item must follow a series written without data, as in: bar \"Sales\"",
+            );
+        };
+        let open = &self.series[index];
+        if !open.values.is_empty() && open.has_keys() != key.is_some() {
+            return CommandExecutionResult::error(
+                "Either every value has a key (key: value), or none has",
+            );
+        }
+        if let Some(key) = &key {
+            if let Some(error) = self.check_cartesian_keys(std::slice::from_ref(key), self.category_labels()) {
+                return error;
+            }
+        }
+        let open = &mut self.series[index];
+        open.values.push(value);
+        if let Some(key) = key {
+            open.keys.get_or_insert_with(Vec::new).push(key);
+        }
         CommandExecutionResult::ok()
     }
 

@@ -215,18 +215,12 @@ fn renders_default_empty_chart() {
 
 #[test]
 fn rejects_malformed_data() {
-    assert!(chart_error("area [1, x]").contains("Invalid number format in area data"));
-    assert!(chart_error("area [1, , 2]").contains("Invalid number format in area data"));
-    assert!(chart_error("bar [1, x]").contains("Invalid number format in bar data"));
-    assert!(chart_error("line [1, x]").contains("Invalid number format in line data"));
-    assert!(chart_error("scatter [1, , 2]").contains("Invalid number format in scatter data"));
-    assert!(chart_error("line [(1,2),(3)]").contains("Invalid coordinate pair format in line data"));
-    assert!(
-        chart_error("scatter [(1,2,3)]").contains("Invalid coordinate pair format in scatter data")
-    );
-    assert!(chart_error("line [(a,b)]").contains("Invalid coordinate pair format in line data"));
-    assert!(chart_error("line [(,2)]").contains("Invalid coordinate pair format in line data"));
-    assert!(chart_error("line [()]").contains("Invalid coordinate pair format in line data"));
+    assert!(chart_error("area [1, x]").contains("Invalid number \"x\""));
+    assert!(chart_error("bar [1, x]").contains("Invalid number \"x\""));
+    assert!(chart_error("line [1, x]").contains("Invalid number \"x\""));
+    assert!(chart_error("line [1, NaN]").contains("Invalid number"));
+    assert!(chart_error("line [(1,2),(3)]").contains("Invalid coordinate pair"));
+    assert!(chart_error("scatter [(1,2,3)]").contains("Invalid coordinate pair"));
 }
 
 #[test]
@@ -261,7 +255,7 @@ fn rejects_mixed_and_misplaced_coordinate_pairs() {
     assert!(
         chart_error("h-axis \"x\" 0 --> 5\nline [1,2]\nline [(1,2)]").contains("same data format")
     );
-    assert!(chart_error("area [(1,2)]").contains("Invalid number format in area data"));
+    assert!(chart_error("area [(1,2)]").contains("Coordinate pairs are not allowed here"));
 }
 
 #[test]
@@ -319,4 +313,22 @@ fn formats_numbers_like_java() {
     assert_eq!(format_value(3.0), "3");
     assert_eq!(format_value(-4.0), "-4");
     assert_eq!(format_value(2.5), "2.50");
+}
+
+#[test]
+fn keyed_values_follow_the_categories() {
+    let svg = chart("h-axis [Jan, Feb, Mar]\nbar [Feb: 20, Jan: 10]\n");
+    assert!(svg.contains(">Jan</text>") && svg.contains(">Mar</text>"));
+    let keyed = chart("bar [Jan: 10, Feb: 20]\n");
+    assert!(keyed.contains(">Jan</text>") && keyed.contains(">Feb</text>"));
+    assert!(chart_error("h-axis [Jan]\nbar [Feb: 1]").contains("\"Feb\" is not in h-axis"));
+    assert!(chart_error("bar [1, b: 2]").contains("Either every value has a key"));
+}
+
+#[test]
+fn list_items_fill_an_open_series() {
+    let listed = chart("bar Sales\n* Jan : 10\n* Feb : 20\n");
+    let bracketed = chart("bar Sales [Jan: 10, Feb: 20]\n");
+    assert_eq!(listed, bracketed);
+    assert!(chart_error("* Jan : 10").contains("must follow a series"));
 }
