@@ -11,6 +11,7 @@ use crate::klimt::creole::display::Display;
 use crate::klimt::drawing::ugraphic::{UGraphic, ULine, UPolygon, URectangle, UStroke, UTranslate};
 use crate::klimt::fashion::Fashion;
 use crate::klimt::font::config::FontConfiguration;
+use crate::klimt::font::Dimension;
 use crate::klimt::font::StringBounder;
 use crate::klimt::geom::{HorizontalAlignment, Position};
 use crate::klimt::shape::{EmptyBlock, TextBlock};
@@ -862,6 +863,14 @@ impl Panels for PanelsRobust {
 const DEFAULT_RIBBON_HEIGHT: f64 = 24.0;
 const SHAPE_DELTA: f64 = 12.0;
 
+/// The label of a state and whether it fits its band.
+struct StateLabel {
+    text: Rc<dyn TextBlock>,
+    x: f64,
+    dim: Dimension,
+    fits: bool,
+}
+
 pub struct PanelsState {
     pub base: PanelsBase,
     pub shape: StateKind,
@@ -1123,8 +1132,7 @@ impl PanelsState {
         const LABEL_GAP: f64 = 4.0;
         let sb = ug.string_bounder();
         let n = self.changes.len();
-        // block, x, width, height, fits its band
-        let mut labels: Vec<(Rc<dyn TextBlock>, f64, f64, f64, bool)> = Vec::new();
+        let mut labels: Vec<StateLabel> = Vec::new();
         for (i, change) in self.changes.iter().enumerate() {
             if change.is_blank() || change.is_completely_hidden() || change.is_flat() {
                 continue;
@@ -1138,16 +1146,25 @@ impl PanelsState {
                 let x2 = self.base.ruler.pos_in_pixel(&self.changes[i + 1].when);
                 ((x + x2) / 2.0 - dim.width / 2.0, dim.width <= x2 - x)
             };
-            labels.push((state, xtext, dim.width, dim.height, fits));
+            labels.push(StateLabel {
+                text: state,
+                x: xtext,
+                dim,
+                fits,
+            });
         }
-        for (k, (state, x, width, height, fits)) in labels.iter().enumerate() {
+        for (k, label) in labels.iter().enumerate() {
             let overlaps = || {
                 labels.iter().enumerate().any(|(j, other)| {
-                    j != k && *x < other.1 + other.2 + LABEL_GAP && other.1 < x + width + LABEL_GAP
+                    j != k
+                        && label.x < other.x + other.dim.width + LABEL_GAP
+                        && other.x < label.x + label.dim.width + LABEL_GAP
                 })
             };
-            if *fits || !overlaps() {
-                state.draw(&ug.apply_translate(UTranslate::new(*x, -height / 2.0)));
+            if label.fits || !overlaps() {
+                label
+                    .text
+                    .draw(&ug.apply_translate(UTranslate::new(label.x, -label.dim.height / 2.0)));
             }
         }
         for change in &self.changes {

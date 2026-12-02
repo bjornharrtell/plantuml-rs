@@ -78,7 +78,7 @@ fn axis_breaks_and_unit() {
         ("break 1 to 5\nbreak 3 to 8", "cannot overlap"),
     ] {
         let source = format!("@startuml\nrobust r\n@0\nr is A\n{body}\n@enduml");
-        let error = crate::render(&source).map_or_else(|e| e.to_string(), |s| s);
+        let error = crate::render(&source).unwrap_or_else(|e| e.to_string());
         assert!(error.contains(message), "{error}");
     }
 }

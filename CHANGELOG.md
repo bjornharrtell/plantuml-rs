@@ -5,7 +5,27 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+### Changed
+
+- The port follows PlantUML `1.2026.11beta1` (upstream `84e23a12`) for the changes listed here.
+- Preprocessor: `$foo` and `foo` are the same variable.
+- Charts: an automatic value axis is fitted to its data, series are drawn in source order, the value axis widens for
+  long tick labels, and non-finite numbers and empty or reversed axis ranges are errors.
+- Themes `aws-orange` and `cloudscape-design` and the default skin are those of upstream.
+
+### Fixed
+
+- Embedded diagrams in deterministic mode; a tab indented first mindmap or WBS item; empty YAML list items; a tab in
+  `left to right direction`; `&` notes beside messages in teoz; long package titles with `MaximumWidth`; redeclaring
+  a `metaclass`, `protocol`, `struct`, `exception`, `stereotype` or `entity` after first use; horizontal grouped and
+  stacked bar charts.
+
 ### Added
+
+- Charts: pie, donut and radar; keyed (`[Jan: 10]`), JSON-like and list data; horizontal grids and line labels.
+- Timing: `digital` signals, `break A to B`, `time axis unit "..."`, and colliding labels are skipped.
+- Gantt: `then [Milestone] happens`.
+- Sequence: `hide`/`show` of stereotypes by `<<name>>` or participant.
 
 - `plantuml-core` feature `graphviz`, on by default, for the `graphviz-pure` (EPL-2.0) layout. With
   `default-features = false` the crate has no EPL dependency: every diagram still parses, but the diagrams that need

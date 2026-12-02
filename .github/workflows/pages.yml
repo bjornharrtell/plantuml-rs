@@ -29,7 +29,7 @@ jobs:
       - run: |
           git clone --quiet --filter=blob:none --sparse https://github.com/plantuml/plantuml ../plantuml
           git -C ../plantuml sparse-checkout set src/test/resources/vega
-          git -C ../plantuml checkout --quiet e6c3adc2be7a50daa5f04b2b0f9d24928aa08efa
+          git -C ../plantuml checkout --quiet 84e23a12b4a7f7551a8d1956a427d11fa9cfe612
       - run: ./scripts/build-site.sh
       - uses: actions/upload-pages-artifact@v3
         with:

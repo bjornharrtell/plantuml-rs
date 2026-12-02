@@ -3,8 +3,9 @@
 Goal: render PlantUML diagrams to SVG in the browser (`wasm32-unknown-unknown`) with no backend, as a faithful port of
 [plantuml/plantuml](https://github.com/plantuml/plantuml).
 
-Base version of the port: PlantUML `1.2026.10beta1`, upstream commit `e6c3adc2be7a50daa5f04b2b0f9d24928aa08efa`
-(2026-10-24). The fixtures are from the same checkout.
+Base version of the port: PlantUML `1.2026.11beta1`, upstream commit `84e23a12b4a7f7551a8d1956a427d11fa9cfe612`
+(2026-12-01). The Vega fixtures are from the same checkout. The repository `fixtures/` were rendered by the
+`1.2026.10beta1` jar. The update from `e6c3adc2` is partly ported; see [Open items](#open-items-from-the-upstream-update).
 
 ## Decisions
 
@@ -75,25 +76,31 @@ declared under [Accepted differences](#accepted-differences), which are rendered
 
 | type | n | ok% | text jaccard | layout | pass | accepted |
 |---|---|---|---|---|---|---|
-| SEQUENCE | 149 | 100% | 1.00 | 0.99 | 146/146 | 3 |
+| CHART | 217 | 100% | 1.00 | 1.00 | 216/216 | 1 |
+| SEQUENCE | 195 | 95% | 0.95 | 0.94 | 182/192 | 3 |
+| DESCRIPTION | 86 | 14% | 0.14 | 0.08 | 6/85 | 1 |
+| ERROR | 57 | 96% | 0.96 | 0.96 | 55/57 | 0 |
 | PACKET | 57 | 100% | 1.00 | 1.00 | 57/57 | 0 |
-| CLASS | 36 | 100% | 1.00 | 0.94 | 32/32 | 4 |
-| ACTIVITY | 35 | 100% | 1.00 | 1.00 | 35/35 | 0 |
-| CHART | 35 | 100% | 1.00 | 1.00 | 35/35 | 0 |
-| STATE | 27 | 100% | 1.00 | 0.94 | 24/24 | 3 |
-| GANTT | 16 | 100% | 1.00 | 1.00 | 16/16 | 0 |
-| SALT | 10 | 100% | 1.00 | 1.00 | 10/10 | 0 |
-| EBNF | 8 | 100% | 1.00 | 1.00 | 8/8 | 0 |
-| WBS | 7 | 100% | 1.00 | 1.00 | 7/7 | 0 |
-| DESCRIPTION | 7 | 100% | 1.00 | 0.85 | 6/6 | 1 |
-| CHEN_EER, MINDMAP, TIMING, BPM, JSON, YAML | 14 | 100% | 1.00 | 1.00 | 14/14 | 0 |
+| CLASS | 46 | 87% | 0.87 | 0.78 | 33/40 | 6 |
+| ACTIVITY | 36 | 100% | 1.00 | 1.00 | 36/36 | 0 |
+| STATE | 29 | 97% | 0.97 | 0.90 | 25/26 | 3 |
+| TIMING | 25 | 100% | 1.00 | 1.00 | 25/25 | 0 |
+| GANTT | 24 | 100% | 1.00 | 1.00 | 24/24 | 0 |
+| EBNF | 23 | 96% | 0.96 | 0.95 | 22/23 | 0 |
+| MINDMAP | 22 | 91% | 0.91 | 0.91 | 20/22 | 0 |
+| HELP, NWDIAG | 16 | 0% | 0.00 | 0.00 | 0/16 | 0 |
+| WBS | 11 | 82% | 0.82 | 0.82 | 9/11 | 0 |
+| SALT, CHEN_EER, YAML, JSON, BPM | 21 | 100% | 1.00 | 1.00 | 21/21 | 0 |
 
-All 401 scored fixtures render; **389 of 389 in-scope fixtures pass**, 12 are accepted differences, `layout_mean` 0.98.
+**731 of 851 in-scope fixtures pass**, 14 are accepted differences. 108 of the 120 failures are in `stdlib/` and
+`stdlib2/` (103 include a library that is not bundled); their types account for most of the DESCRIPTION, HELP, NWDIAG,
+SEQUENCE, CLASS, MINDMAP and WBS failures. `ERROR` rows are fixtures with `expected-status: 400`: they pass when the
+port fails with the message shown by the reference error image.
 
 Reproduce:
 
 ```sh
-git clone https://github.com/plantuml/plantuml && git -C plantuml checkout e6c3adc
+git clone https://github.com/plantuml/plantuml && git -C plantuml checkout 84e23a12
 cargo build --release -p plantuml-cli
 VEGA_DIR=plantuml/src/test/resources/vega FIDELITY_JSON=fidelity.json \
   python3 scripts/fidelity.py target/release/plantuml-cli
@@ -108,7 +115,7 @@ gate: the stored corpus comes from Java's test mode, which is not what the jar r
 # a JRE-only default JDK needs JAVA_HOME pointing at a JDK
 (cd ../plantuml && JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew -q jar)
 python3 scripts/fidelity.py target/release/plantuml-cli \
-  --java="$(command -v java)" --jar=../plantuml/build/libs/plantuml-1.2026.10beta1.jar --jobs=8
+  --java="$(command -v java)" --jar=../plantuml/build/libs/plantuml-1.2026.11beta1.jar --jobs=8
 ```
 
 Each fixture goes through `java -jar … -tsvg -pipe` and is scored against that SVG. A jar older than the checkout is
@@ -142,6 +149,8 @@ harness reports them as `accepted` instead of failures.
 | Residual layout deltas (class, state, Chen, description) | 10 | element spacing a few percent off where Java mixes AWT text metrics with its own iteration order: two leaves in a package swapped, a state composite 8 px narrow, Chen entity placement (9% of the canvas), description ports |
 | `scale` on an embedded diagram (`tikz-scale-down`, `tikz-scale-up`) | 2 | the scale transform of embedded images is not ported |
 | Handwritten mode | 1 | needs a handwritten font that is not embedded |
+| Smetana creation order (`group2938/stereotype_and_note`) | 1 | the reference moved with Smetana's node and edge order; the port follows the Graphviz flow |
+| Subnormal chart value (`group3030/smallest_value`) | 1 | Java's `%.2e` rounds the shortest digits of 4.9e-324 |
 
 Description diagrams keep at least 35 px between nodes and 60 px between ranks, as the Graphviz flow Java ships does.
 
@@ -178,7 +187,28 @@ compression, so the empty bands inside it shrink exactly as in Java.
 - C4: 13 of the 17 C4-PlantUML samples render once their URL includes are rewritten to `<c4/...>`; the icon sample, the
   two theme samples and the sequence-mode sample still fail.
 
+## Open items from the upstream update
+
+Failing outside `stdlib/` against `84e23a12`:
+
+| Fixtures | Missing |
+|---|---|
+| `component/node-style-edge-label-*` (3), `state/node-style-nonode-override` | node-style edge labels (upstream `4753cfe266`) |
+| `nonreg/object_stereotype_style/*` (2) | `map` and `json` objects in class diagrams are not ported; object stereotype styles (`e7e3d8063b`) not checked |
+| `nonreg/group2995/empty_package_maximum_width` | `MaximumWidth` on an empty package |
+| `nonreg/group1068`, `nonreg/group2457` | port label spacing and port ranking |
+| `ebnf/E11.01-except-symbol` | the EBNF `-` operator |
+| `error-messages/M01`, `M02` | not analysed |
+
+Upstream changes not ported or not verified: the deprecation warning for variables declared without `$`, the updated
+standard library, legacy `!t = value` handling, text output of charts (`utxt`, `atxt`), math dark mode, and the
+Smetana, TeaVM, C and PDF work.
+
 ## Out of scope
+
+- **Upstream features not ported**: the Python preprocessor language, `@startmath`/`@startlatex` and `<math>`,
+  `@startdot` through Smetana and `@startfiles`. Their fixtures (`python/`, `math/`, `ngdot/`, `files/`) are listed in
+  `scripts/out-of-scope-fixtures.txt`.
 
 - **Smetana-dependent layout and the legacy (pre-beta) activity syntax in the fixtures**: `!pragma layout smetana`
   fixtures and the three listed in `scripts/out-of-scope-fixtures.txt` are not scored. The legacy activity syntax is

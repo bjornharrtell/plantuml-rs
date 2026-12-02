@@ -3,3 +3,7 @@
 nonreg/simple/A0004.puml                                        # legacy (pre-beta) activity syntax
 nonreg/simple/ComponentExtraArrows_0001.puml                    # reference laid out by Smetana
 nonreg/stereotype/stereotype-selector-with-embedded-space.puml  # reference laid out by Smetana
+python/**                                                       # upstream's Python preprocessor language: not ported
+math/**                                                         # @startmath / @startlatex and <math> formulas: not ported
+ngdot/**                                                        # @startdot drawn with Smetana: not ported
+files/**                                                        # @startfiles: not ported
