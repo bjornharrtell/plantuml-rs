@@ -117,6 +117,29 @@ pub fn json_size(j: &JsonValue) -> usize {
     }
 }
 
+/// The other spelling of a variable name: `toto` and `$toto` are the same variable (`VariableAlias`). The text
+/// replacement still only knows the spelling used to create it.
+fn alias(name: &str) -> Option<String> {
+    match name.strip_prefix('$') {
+        Some(rest) => (!rest.is_empty()).then(|| rest.to_string()),
+        None => (!name.is_empty()).then(|| format!("${name}")),
+    }
+}
+
+/// The key under which a variable is stored: the given name, else its other spelling when that one exists.
+fn resolve_key(map: &HashMap<String, TValue>, name: &str) -> String {
+    if !map.contains_key(name) {
+        if let Some(other) = alias(name).filter(|a| map.contains_key(a)) {
+            return other;
+        }
+    }
+    name.to_string()
+}
+
+fn lookup(map: &HashMap<String, TValue>, name: &str) -> Option<TValue> {
+    map.get(&resolve_key(map, name)).cloned()
+}
+
 #[derive(Default)]
 struct Global {
     vars: HashMap<String, TValue>,
@@ -162,21 +185,22 @@ impl TMemory {
 
     pub fn get_variable(&self, name: &str) -> Option<TValue> {
         if let Some(l) = &self.local {
-            if let Some(v) = l.overridden.get(name) {
-                return Some(v.clone());
-            }
-            if let Some(v) = self.global.borrow().vars.get(name) {
-                return Some(v.clone());
-            }
-            return l.locals.get(name).cloned();
+            return lookup(&l.overridden, name)
+                .or_else(|| lookup(&self.global.borrow().vars, name))
+                .or_else(|| lookup(&l.locals, name));
         }
-        self.global.borrow().vars.get(name).cloned()
+        lookup(&self.global.borrow().vars, name)
     }
 
     fn put_global(&self, name: &str, value: TValue) {
         let mut g = self.global.borrow_mut();
-        g.vars.insert(name.to_string(), value);
-        g.trie.add(name);
+        let key = resolve_key(&g.vars, name);
+        g.vars.insert(key.clone(), value);
+        g.trie.add(&key);
+    }
+
+    fn has_global(&self, name: &str) -> bool {
+        lookup(&self.global.borrow().vars, name).is_some()
     }
 
     pub fn put_variable(
@@ -187,7 +211,7 @@ impl TMemory {
         location: &StringLocated,
     ) -> Result<()> {
         log::debug!("[Mem] setting {name}");
-        let Some(local) = &mut self.local else {
+        if self.local.is_none() {
             if scope == Some(TVariableScope::Local) {
                 return Err(EaterException::new(
                     "Cannot use local variable here",
@@ -196,38 +220,48 @@ impl TMemory {
             }
             self.put_global(name, value);
             return Ok(());
-        };
+        }
         if scope == Some(TVariableScope::Global) {
             self.put_global(name, value);
             return Ok(());
         }
-        if scope == Some(TVariableScope::Local) || local.overridden.contains_key(name) {
-            local.overridden.insert(name.to_string(), value);
-            local.overridden_trie.add(name);
-        } else if self.global.borrow().vars.contains_key(name) {
+        let is_global = self.has_global(name);
+        let Some(local) = &mut self.local else {
+            return Ok(());
+        };
+        let overridden = resolve_key(&local.overridden, name);
+        if scope == Some(TVariableScope::Local) || local.overridden.contains_key(&overridden) {
+            local.overridden_trie.add(&overridden);
+            local.overridden.insert(overridden, value);
+        } else if is_global {
             self.put_global(name, value);
         } else {
-            local.locals.insert(name.to_string(), value);
-            local.locals_trie.add(name);
+            let key = resolve_key(&local.locals, name);
+            local.locals_trie.add(&key);
+            local.locals.insert(key, value);
         }
         Ok(())
     }
 
     pub fn remove_variable(&mut self, name: &str) {
+        let is_global = self.has_global(name);
         if let Some(local) = &mut self.local {
-            if local.overridden.remove(name).is_some() {
-                local.overridden_trie.remove(name);
+            let overridden = resolve_key(&local.overridden, name);
+            if local.overridden.remove(&overridden).is_some() {
+                local.overridden_trie.remove(&overridden);
                 return;
             }
-            if !self.global.borrow().vars.contains_key(name) {
-                local.locals.remove(name);
-                local.locals_trie.remove(name);
+            if !is_global {
+                let key = resolve_key(&local.locals, name);
+                local.locals.remove(&key);
+                local.locals_trie.remove(&key);
                 return;
             }
         }
         let mut g = self.global.borrow_mut();
-        g.vars.remove(name);
-        g.trie.remove(name);
+        let key = resolve_key(&g.vars, name);
+        g.vars.remove(&key);
+        g.trie.remove(&key);
     }
 
     /// Longest variable name at `pos` of `s` (`variablesNames3().getLonguestMatchStartingIn`).
@@ -322,5 +356,15 @@ impl TMemory {
 
     pub fn poll_foreach(&mut self) -> Option<ExecutionContextForeach> {
         self.ctx.foreachs.pop()
+    }
+}
+
+#[cfg(test)]
+mod alias_tests {
+    #[test]
+    fn dollar_and_plain_names_are_one_variable() {
+        let source = "@startuml\n!foo = 1\n!$foo = 2\n!if foo == 2\nAlice -> Bob : same $foo\n!endif\n@enduml";
+        let svg = crate::render(source).expect("renders");
+        assert!(svg.contains(">same</text>") || svg.contains(">same"));
     }
 }
