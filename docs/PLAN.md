@@ -117,8 +117,7 @@ not a good reference. Class and state score lowest there, because the jar draws 
 ### Reference metrics
 
 The Vega references were rendered with Java's `SVG_DETERMINISTIC` format (`StringBounderFromWidthTable`): ordinary and
-non-breaking spaces have zero advance, a line is as high as the point size, bold is measured like regular text, and an
-embedded `{{ }}` diagram is sized 42 by 42. The shipped output does none of this: spaces keep the bundled face's advance
+non-breaking spaces have zero advance, a line is as high as the point size, and bold is measured like regular text. The shipped output does none of this: spaces keep the bundled face's advance
 so words stay apart in a browser, and a line is the face's line box.
 
 `plantuml-cli --deterministic` and `plantuml_core::render_deterministic` reproduce the reference mode, and

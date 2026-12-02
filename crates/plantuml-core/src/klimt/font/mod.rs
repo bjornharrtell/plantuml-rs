@@ -336,7 +336,8 @@ mod tests {
 pub struct TableFontBounder;
 
 /// The metrics of Java's `SVG_DETERMINISTIC` format (`StringBounderFromWidthTable`): the width table as it is, spaces
-/// included, a line as high as the point size, and no SVG property, so embedded diagrams are measured 42 by 42.
+/// included, a line as high as the point size, and the SVG property (upstream 0a6720c27a), so embedded diagrams are
+/// measured at their real size.
 ///
 /// The Vega references were rendered in this mode. It is chosen explicitly (`render_deterministic`,
 /// `plantuml-cli --deterministic`); the shipped metrics stay the default.
@@ -357,8 +358,8 @@ impl StringBounder for DeterministicBounder {
         Dimension::new(width * size / 16.0, size)
     }
 
-    fn matches_property(&self, _name: &str) -> bool {
-        false
+    fn matches_property(&self, name: &str) -> bool {
+        name.eq_ignore_ascii_case("SVG")
     }
 }
 
