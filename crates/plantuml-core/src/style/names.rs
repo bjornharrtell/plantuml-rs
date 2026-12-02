@@ -11,6 +11,7 @@ pub enum SName {
     Actor,
     Agent,
     Analog,
+    Digital,
     Archimate,
     Arrow,
     Artifact,
@@ -165,7 +166,7 @@ pub enum SName {
 }
 
 impl SName {
-    pub const ALL: [SName; 159] = [
+    pub const ALL: [SName; 160] = [
         SName::Action,
         SName::ActivationBox,
         SName::Activity,
@@ -174,6 +175,7 @@ impl SName {
         SName::Actor,
         SName::Agent,
         SName::Analog,
+        SName::Digital,
         SName::Archimate,
         SName::Arrow,
         SName::Artifact,
@@ -338,6 +340,7 @@ impl SName {
             SName::Actor => "actor",
             SName::Agent => "agent",
             SName::Analog => "analog",
+            SName::Digital => "digital",
             SName::Archimate => "archimate",
             SName::Arrow => "arrow",
             SName::Artifact => "artifact",

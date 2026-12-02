@@ -128,22 +128,39 @@ impl TimingDiagram {
             .add_time(TimeTick::new(period, TimingFormat::Decimal));
     }
 
-    /// Creates an analog player and returns its index.
+    pub fn set_time_axis_unit(&mut self, unit: &str) {
+        self.ruler.set_unit(unit);
+    }
+
+    pub fn add_break(&mut self, from: TimeTick, to: TimeTick) -> CommandExecutionResult {
+        if from.compare(&to) != std::cmp::Ordering::Less {
+            return CommandExecutionResult::error("A break must end after it starts");
+        }
+        if !self.ruler.add_break(from, to) {
+            return CommandExecutionResult::error("Breaks cannot overlap");
+        }
+        CommandExecutionResult::ok()
+    }
+
+    /// Creates an analog or digital player and returns its index.
     pub fn create_player_analog(
         &mut self,
         code: &str,
         full: &str,
         stereotype: Option<Stereotype>,
+        compact: bool,
+        digital: bool,
     ) -> usize {
         let player = Player::new(
             PlayerKind::Analog {
+                digital,
                 series: TimeSeries::default(),
                 constraints: Vec::new(),
                 initial_state: None,
                 ticks_every: None,
             },
             full,
-            self.compact_by_default,
+            self.compact_by_default || compact,
             stereotype,
             None,
             100,
@@ -338,7 +355,9 @@ fn build_player(player: &Player, skin: &Rc<SkinParam>, ruler: &Rc<TimingRuler>) 
             constraints,
             initial_state,
             ticks_every,
+            digital,
         } => Box::new(PanelsAnalog {
+            digital: *digital,
             base: base(false, constraints.clone()),
             series: series.clone(),
             initial_state: *initial_state,
@@ -473,6 +492,22 @@ impl TimingBlock {
     }
 }
 
+impl TimingBlock {
+    fn break_back_color(&self, player_background: Option<&HColor>) -> HColor {
+        match player_background {
+            Some(color) => color.clone(),
+            None => {
+                let back = self.skin.background_color();
+                if back.is_transparent() {
+                    HColor::WHITE
+                } else {
+                    back
+                }
+            }
+        }
+    }
+}
+
 impl TextBlock for TimingBlock {
     fn calculate_dimension(&self, sb: &dyn StringBounder) -> Dimension {
         Dimension::new(self.width_total(sb), self.height_total(sb))
@@ -519,6 +554,12 @@ impl TextBlock for TimingBlock {
             player
                 .panels
                 .draw_right_panel(&ug_player.apply_translate(width_part1));
+            self.ruler.draw_breaks(
+                &ug_player.apply_translate(width_part1),
+                player.panels.full_height(sb),
+                &self.break_back_color(player.general_background.as_ref()),
+                &self.skin,
+            );
         }
         let ug = ug.apply_translate(width_part1);
         self.ruler.draw_time_axis(
@@ -590,7 +631,7 @@ fn declares_player(line: &str) -> bool {
     }
     matches!(
         first.as_str(),
-        "clock" | "binary" | "analog" | "robust" | "concise" | "rectangle"
+        "clock" | "binary" | "analog" | "digital" | "robust" | "concise" | "rectangle"
     )
 }
 

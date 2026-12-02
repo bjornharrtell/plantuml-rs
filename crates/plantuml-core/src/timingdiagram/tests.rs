@@ -57,3 +57,36 @@ fn settings() {
     );
     assert!(svg.contains("<svg"));
 }
+
+#[test]
+fn digital_signals_hold_each_value() {
+    let svg = render(
+        "@startuml\ndigital \"D\" between 0 and 3 as d\ndigital e\ncompact analog a from 0 to 1\n@0\nd is 1\n@10\nd is 2\n@enduml",
+    );
+    assert!(svg.contains(">D</text>"));
+}
+
+#[test]
+fn axis_breaks_and_unit() {
+    let svg = render(
+        "@startuml\nrobust \"R\" as r\ntime axis unit \"ms\"\n@0\nr is A\n@10\nr is B\n@1000\nr is C\nbreak 20 to 990\n@enduml",
+    );
+    assert!(svg.contains(">ms</text>"));
+    assert!(!svg.contains(">500</text>"));
+    for (body, message) in [
+        ("break 5 to 5", "must end after"),
+        ("break 1 to 5\nbreak 3 to 8", "cannot overlap"),
+    ] {
+        let source = format!("@startuml\nrobust r\n@0\nr is A\n{body}\n@enduml");
+        let error = crate::render(&source).map_or_else(|e| e.to_string(), |s| s);
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn short_constraints_and_close_events() {
+    let svg = render(
+        "@startuml\nconcise \"C\" as c\n@0\nc is LongStateName\n@1\nc is AnotherLongName\n@2\nc is Z\n@100\nc is Z\nc@2 <-> @0 : t\n@enduml",
+    );
+    assert!(svg.contains(">t</text>"));
+}

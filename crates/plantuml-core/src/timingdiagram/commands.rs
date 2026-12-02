@@ -238,37 +238,72 @@ fn clock() -> Cmd {
     )
 }
 
-fn analog() -> Cmd {
-    let signed = r"(-?[0-9]*\.?[0-9]+)";
+/// `analog` and `digital` players (`CommandNumericPlayer`):
+/// `analog "Display" as CODE [between 0 and 3]`, `analog "Display" between 0 and 3 as CODE`, or `analog CODE`.
+fn numeric_player(keyword: &'static str, digital: bool) -> Cmd {
+    fn bounds(index: u8) -> Vec<IRegex> {
+        let signed = r"(-?[0-9]*\.?[0-9]+)";
+        vec![
+            IRegex::or(vec![lf("between"), lf("from")]),
+            s1(),
+            nm(&format!("START{index}"), signed),
+            s1(),
+            IRegex::or(vec![lf("and"), lf("to")]),
+            s1(),
+            nm(&format!("END{index}"), signed),
+        ]
+    }
+    fn optional_bounds(index: u8) -> IRegex {
+        let mut parts = vec![s1()];
+        parts.extend(bounds(index));
+        opt(parts)
+    }
+    fn as_code(name: &str) -> Vec<IRegex> {
+        vec![lf("as"), s1(), nm(name, code_pattern())]
+    }
+    let mut bounds_first = bounds(2);
+    bounds_first.push(s1());
+    bounds_first.extend(as_code("CODE2"));
+    bounds_first.push(optional_pattern("STEREOTYPE4"));
+    let mut code_first = as_code("CODE1");
+    code_first.extend([
+        optional_pattern("STEREOTYPE2"),
+        optional_bounds(1),
+        optional_pattern("STEREOTYPE3"),
+    ]);
     single(
         vec![
             IRegex::start(),
             compact_prefix(),
-            lf("analog"),
+            lf(keyword),
             s1(),
-            nm("FULL", full_pattern()),
-            optional_pattern("STEREOTYPE"),
-            opt(vec![
-                IRegex::or(vec![lf("between"), lf("from")]),
-                s1(),
-                nm("START", signed),
-                s1(),
-                IRegex::or(vec![lf("and"), lf("to")]),
-                s1(),
-                nm("END", signed),
-                s1(),
+            IRegex::or(vec![
+                IRegex::group(vec![
+                    nm("FULL", full_pattern()),
+                    optional_pattern("STEREOTYPE1"),
+                    s1(),
+                    IRegex::or(vec![IRegex::group(code_first), IRegex::group(bounds_first)]),
+                ]),
+                IRegex::group(vec![
+                    nm("CODE3", code_pattern()),
+                    optional_pattern("STEREOTYPE5"),
+                    optional_bounds(3),
+                    optional_pattern("STEREOTYPE6"),
+                ]),
             ]),
-            lf("as"),
-            s1(),
-            nm("CODE", code_pattern()),
-            optional_pattern("STEREOTYPE2"),
             IRegex::end(),
         ],
-        |d, arg| {
-            let code = arg.get("CODE", 0).unwrap_or("");
-            let stereo = stereotype_of(arg, "STEREOTYPE", "STEREOTYPE2");
-            let idx = d.create_player_analog(code, arg.get("FULL", 0).unwrap_or(""), stereo);
-            if let (Some(start), Some(end)) = (arg.get("START", 0), arg.get("END", 0)) {
+        move |d, arg| {
+            let code = arg.get_lazzy("CODE", 0).unwrap_or("");
+            let stereo = arg.get_lazzy("STEREOTYPE", 0).map(Stereotype::build);
+            let idx = d.create_player_analog(
+                code,
+                arg.get("FULL", 0).unwrap_or(""),
+                stereo,
+                arg.get("COMPACT", 0).is_some(),
+                digital,
+            );
+            if let (Some(start), Some(end)) = (arg.get_lazzy("START", 0), arg.get_lazzy("END", 0)) {
                 if let super::PlayerKind::Analog { series, .. } = &mut d.player_mut(idx).kind {
                     if let Err(e) = series.set_bounds(start, end) {
                         return CommandExecutionResult::error(e);
@@ -276,6 +311,55 @@ fn analog() -> Cmd {
                 }
             }
             CommandExecutionResult::ok()
+        },
+    )
+}
+
+/// `time axis unit "ms"` (`CommandTimeAxisUnit`).
+fn time_axis_unit() -> Cmd {
+    single(
+        vec![
+            IRegex::start(),
+            lf("time"),
+            lf("[-_ ]?"),
+            lf("axis"),
+            s1(),
+            lf("unit"),
+            s1(),
+            nm("UNIT", "[%g]([^%g]+)[%g]"),
+            IRegex::end(),
+        ],
+        |d, arg| {
+            d.set_time_axis_unit(arg.get("UNIT", 0).unwrap_or(""));
+            CommandExecutionResult::ok()
+        },
+    )
+}
+
+/// `break 10 to 500` (`CommandBreak`).
+fn axis_break() -> Cmd {
+    single(
+        vec![
+            IRegex::start(),
+            s0(),
+            lf("break"),
+            s1(),
+            time_expr_without_at("FROM"),
+            s1(),
+            lf("to"),
+            s1(),
+            time_expr_without_at("TO"),
+            s0(),
+            IRegex::end(),
+        ],
+        |d, arg| {
+            let (Some(from), Some(to)) = (
+                parse_time_tick("FROM", arg, d),
+                parse_time_tick("TO", arg, d),
+            ) else {
+                return CommandExecutionResult::error("Unknown time");
+            };
+            d.add_break(from, to)
         },
     )
 }
@@ -917,7 +1001,10 @@ pub fn commands() -> Vec<Cmd> {
     cmds.push(footbox_ignored());
     cmds.push(robust_concise());
     cmds.push(clock());
-    cmds.push(analog());
+    cmds.push(numeric_player("analog", false));
+    cmds.push(numeric_player("digital", true));
+    cmds.push(time_axis_unit());
+    cmds.push(axis_break());
     cmds.push(binary());
     cmds.push(define_state_short());
     cmds.push(define_state_long());

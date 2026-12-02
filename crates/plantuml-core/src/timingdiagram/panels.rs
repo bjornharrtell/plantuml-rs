@@ -388,6 +388,7 @@ impl Panels for PanelsBinary {
 
 pub struct PanelsAnalog {
     pub base: PanelsBase,
+    pub digital: bool,
     pub series: TimeSeries,
     pub initial_state: Option<f64>,
     pub ticks_every: Option<i32>,
@@ -505,8 +506,16 @@ impl Panels for PanelsAnalog {
             let y1 = self.y_pos(sb, last_value);
             let y2 = self.y_pos(sb, *value);
             let x = self.base.ruler.pos_in_pixel(tick);
-            ug.apply_translate(UTranslate::new(lastx, y1))
-                .draw(ULine::new(x - lastx, y2 - y1));
+            if self.digital {
+                // hold the previous value, then jump to the new one at the sample time
+                ug.apply_translate(UTranslate::new(lastx, y1))
+                    .draw(ULine::hline(x - lastx));
+                ug.apply_translate(UTranslate::new(x, y1))
+                    .draw(ULine::vline(y2 - y1));
+            } else {
+                ug.apply_translate(UTranslate::new(lastx, y1))
+                    .draw(ULine::new(x - lastx, y2 - y1));
+            }
             lastx = x;
             last_value = *value;
         }
@@ -1108,22 +1117,41 @@ impl PanelsState {
         }
     }
 
+    /// The state labels, centred on their band. A label too long for its band overflows on its neighbours: it is
+    /// then drawn only if it stays `LABEL_GAP` away from the labels of the other states.
     fn draw_states_labels(&self, ug: &UGraphic) {
+        const LABEL_GAP: f64 = 4.0;
         let sb = ug.string_bounder();
         let n = self.changes.len();
+        // block, x, width, height, fits its band
+        let mut labels: Vec<(Rc<dyn TextBlock>, f64, f64, f64, bool)> = Vec::new();
         for (i, change) in self.changes.iter().enumerate() {
-            let x = self.base.ruler.pos_in_pixel(&change.when);
-            if !change.is_blank() && !change.is_completely_hidden() && !change.is_flat() {
-                let state = self.base.text_block(change.state());
-                let dim = state.calculate_dimension(sb);
-                let xtext = if i == n - 1 {
-                    x + MARGIN_X
-                } else {
-                    let x2 = self.base.ruler.pos_in_pixel(&self.changes[i + 1].when);
-                    (x + x2) / 2.0 - dim.width / 2.0
-                };
-                state.draw(&ug.apply_translate(UTranslate::new(xtext, -dim.height / 2.0)));
+            if change.is_blank() || change.is_completely_hidden() || change.is_flat() {
+                continue;
             }
+            let x = self.base.ruler.pos_in_pixel(&change.when);
+            let state = self.base.text_block(change.state());
+            let dim = state.calculate_dimension(sb);
+            let (xtext, fits) = if i == n - 1 {
+                (x + MARGIN_X, true)
+            } else {
+                let x2 = self.base.ruler.pos_in_pixel(&self.changes[i + 1].when);
+                ((x + x2) / 2.0 - dim.width / 2.0, dim.width <= x2 - x)
+            };
+            labels.push((state, xtext, dim.width, dim.height, fits));
+        }
+        for (k, (state, x, width, height, fits)) in labels.iter().enumerate() {
+            let overlaps = || {
+                labels.iter().enumerate().any(|(j, other)| {
+                    j != k && *x < other.1 + other.2 + LABEL_GAP && other.1 < x + width + LABEL_GAP
+                })
+            };
+            if *fits || !overlaps() {
+                state.draw(&ug.apply_translate(UTranslate::new(*x, -height / 2.0)));
+            }
+        }
+        for change in &self.changes {
+            let x = self.base.ruler.pos_in_pixel(&change.when);
             let comment = self.comment_top_block(change);
             let dim = comment.calculate_dimension(sb);
             comment.draw(&ug.apply_translate(UTranslate::new(

@@ -76,6 +76,9 @@ pub fn is_flat(state: &str) -> bool {
     state == "{-}"
 }
 
+const ARROW_LENGTH: f64 = 8.0;
+const TAIL_LENGTH: f64 = 5.0;
+
 /// A constraint arrow between two times (`TimeConstraint`).
 #[derive(Debug, Clone)]
 pub struct TimeConstraint {
@@ -94,6 +97,12 @@ impl TimeConstraint {
         label: Option<&str>,
         color: Option<HColor>,
     ) -> Self {
+        // tick1 is always the earliest time, so `@100 <-> @50` behaves like `@50 <-> @100`
+        let (tick1, tick2) = if tick1.compare(&tick2) == Ordering::Greater {
+            (tick2, tick1)
+        } else {
+            (tick1, tick2)
+        };
         Self {
             marginx,
             tick1,
@@ -137,26 +146,31 @@ impl TimeConstraint {
         let ug = ug
             .apply_color(arrow_color.clone())
             .apply_back_color(arrow_color);
-        let x1 = ruler.pos_in_pixel(&self.tick1) + self.marginx;
-        let x2 = ruler.pos_in_pixel(&self.tick2) - self.marginx;
+        let left = ruler.pos_in_pixel(&self.tick1);
+        let right = ruler.pos_in_pixel(&self.tick2);
+        let x1 = left + self.marginx;
+        let x2 = right - self.marginx;
         let hline = |x1: f64, x2: f64| {
             ug.apply_translate(UTranslate::dx(x1))
                 .apply_stroke(style.stroke())
                 .draw(ULine::hline(x2 - x1));
         };
         let simple = ug.apply_stroke(UStroke::simple());
-        if x2 - x1 > 20.0 {
+        if x2 - x1 > 2.0 * ARROW_LENGTH + 4.0 {
+            // enough room: arrowheads inside, pointing outward `<------>`
             hline(x1 + 3.0, x2 - 3.0);
             simple.draw(polygon(false, (x1, 0.0)));
             simple.draw(polygon(true, (x2, 0.0)));
         } else {
-            hline(x1 - 1.0, x2 + 1.0);
-            simple.draw(polygon(true, (x1, 0.0)));
-            simple.draw(polygon(false, (x2, 0.0)));
+            // not enough room: arrowheads outside, pointing inward `-->|  |<--`
+            hline(left - ARROW_LENGTH - TAIL_LENGTH, left);
+            hline(right, right + ARROW_LENGTH + TAIL_LENGTH);
+            simple.draw(polygon(true, (left, 0.0)));
+            simple.draw(polygon(false, (right, 0.0)));
         }
         let text = self.text_block(skin);
         let dim = text.calculate_dimension(ug.string_bounder());
-        let x = x1 + (x2 - x1 - dim.width) / 2.0;
+        let x = (left + right - dim.width) / 2.0;
         text.draw(&ug.apply_translate(UTranslate::new(
             x,
             -self.constraint_height(ug.string_bounder(), skin),
@@ -166,7 +180,7 @@ impl TimeConstraint {
 
 /// Arrow head of a constraint; `right` points to the right.
 fn polygon(right: bool, end: (f64, f64)) -> UPolygon {
-    let (dx, dy) = (8.0, 4.0);
+    let (dx, dy) = (ARROW_LENGTH, 4.0);
     let (pt1, pt2) = if right {
         ((end.0 - dx, end.1 + dy), (end.0 - dx, end.1 - dy))
     } else {
@@ -362,6 +376,8 @@ pub enum PlayerKind {
         offset: super::tick::Decimal,
     },
     Analog {
+        /// A `digital` signal holds each value until the next sample.
+        digital: bool,
         series: TimeSeries,
         constraints: Vec<TimeConstraint>,
         initial_state: Option<f64>,
@@ -438,6 +454,7 @@ impl Player {
                 StateKind::Rectangle => SName::Rectangle,
             },
             PlayerKind::Clock { .. } => SName::Clock,
+            PlayerKind::Analog { digital: true, .. } => SName::Digital,
             PlayerKind::Analog { .. } => SName::Analog,
             PlayerKind::Binary { .. } => SName::Binary,
         }
