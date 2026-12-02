@@ -4,6 +4,7 @@ use crate::abel::{Entity, GroupType};
 use crate::cucadiagram::CucaDiagram;
 use crate::decoration::usymbol::USymbol;
 use crate::klimt::creole::display::Display;
+use crate::klimt::creole::CreoleMode;
 use crate::klimt::font::{Dimension, StringBounder};
 use crate::klimt::geom::{HorizontalAlignment, VerticalAlignment};
 use crate::klimt::shape::{with_margin, EmptyBlock, HorizontalBlock, TextBlock, VerticalBlock};
@@ -79,7 +80,17 @@ impl ClusterHeader {
                 empty()
             } else {
                 let fc = style.font_configuration(Some(&g.colors()));
-                label.create_simple_block(&fc, alignment, &skin_simple)
+                label.create_block(
+                    &fc,
+                    alignment,
+                    &skin_simple,
+                    &style.wrap_width(),
+                    CreoleMode::Full,
+                    None,
+                    None,
+                    0.0,
+                    0.0,
+                )
             }
         };
         if let Some(m) = g.get().visibility {

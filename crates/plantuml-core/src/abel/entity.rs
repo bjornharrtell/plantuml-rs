@@ -398,7 +398,19 @@ impl Entity {
             let classy = |t: LeafType| {
                 matches!(
                     t,
-                    Annotation | AbstractClass | Class | Enum | Interface | Record | Dataclass
+                    Annotation
+                        | AbstractClass
+                        | Class
+                        | Enum
+                        | Interface
+                        | Record
+                        | Dataclass
+                        | Protocol
+                        | Struct
+                        | Exception
+                        | Metaclass
+                        | Stereotype
+                        | Entity
                 )
             };
             match current {
