@@ -248,7 +248,10 @@ pub(super) fn parse_list_item(item: &str) -> Result<ListItem, String> {
     }
     let parts = split_quoted(item.trim(), ':').unwrap_or_default();
     if parts.len() > 2 {
-        return Err(format!("Too many ':' in \"{}\": quote the key", item.trim()));
+        return Err(format!(
+            "Too many ':' in \"{}\": quote the key",
+            item.trim()
+        ));
     }
     let mut key = None;
     let mut rest = item.trim().to_string();

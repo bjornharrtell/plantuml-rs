@@ -181,7 +181,11 @@ fn cartesian_series(
 }
 
 /// Written without data, a series takes its values from the list items that follow it.
-fn finish_series(d: &mut ChartDiagram, arg: &RegexResult, series: ChartSeries) -> CommandExecutionResult {
+fn finish_series(
+    d: &mut ChartDiagram,
+    arg: &RegexResult,
+    series: ChartSeries,
+) -> CommandExecutionResult {
     if arg.get("DATA", 0).is_none() {
         d.open_series(series)
     } else {
@@ -338,9 +342,7 @@ fn item_command() -> Cmd {
                 .or_else(|| arg.get("KEYED", 0))
                 .unwrap_or("");
             match parse_list_item(item) {
-                Ok(parsed) => {
-                    d.add_item(parsed.key, parsed.value, parsed.color)
-                }
+                Ok(parsed) => d.add_item(parsed.key, parsed.value, parsed.color),
                 Err(e) => {
                     let t = item.trim();
                     if t.chars().next().is_some_and(super::data::is_opening) {

@@ -1,7 +1,7 @@
 //! Renderers of the bar, line, area and scatter series of a chart.
 
 use super::{color_of, draw_value_label, merged, series_style, text_block};
-use crate::chart::{ChartAxis, ChartSeries, MarkerShape};
+use crate::chart::{stack_tops, ChartAxis, ChartSeries, MarkerShape};
 use crate::klimt::color::HColor;
 use crate::klimt::drawing::ugraphic::{
     UEllipse, UGraphic, ULine, UPath, UPolygon, URectangle, UStroke, UTranslate,
@@ -11,6 +11,7 @@ use crate::klimt::font::{FontFace, UFont};
 use crate::klimt::geom::HorizontalAlignment;
 use crate::skin::SkinParam;
 use crate::style::{queries, PName, Style};
+use std::ops::Range;
 use std::rc::Rc;
 
 /// Vertical position of `value` on a plot of the given height.
@@ -113,29 +114,151 @@ impl BarRenderer {
         for (i, value) in s.values.iter().take(self.category_count).enumerate() {
             let Some(value) = *value else { continue };
             let y = i as f64 * category_height + bar_offset;
-            let bar_width =
-                ((value - self.axis.min) / (self.axis.max - self.axis.min) * self.plot_width).abs();
-            if bar_height > 0.0 {
-                self.draw_rect(
-                    ug,
-                    &line_color,
-                    stroke,
-                    color,
-                    0.0,
-                    y,
-                    bar_width,
-                    bar_height,
-                );
+            let (x, bar_width) = self.horizontal_span(self.zero_x(), self.value_x(value));
+            if bar_height > 0.0 && bar_width > 0.0 {
+                self.draw_rect(ug, &line_color, stroke, color, x, y, bar_width, bar_height);
             }
             if s.show_labels {
-                draw_label_horizontal(ug, &self.skin, value, bar_width + 5.0, y + bar_height / 2.0);
+                draw_label_horizontal(
+                    ug,
+                    &self.skin,
+                    value,
+                    x + bar_width + 5.0,
+                    y + bar_height / 2.0,
+                    false,
+                );
             }
         }
     }
 
-    /// Side-by-side bars of several series in each category (`drawGrouped`).
-    pub(super) fn draw_grouped(&self, ug: &UGraphic, bars: &[&ChartSeries], colors: &[HColor]) {
+    fn value_x(&self, value: f64) -> f64 {
+        self.axis.value_to_pixel(value, 0.0, self.plot_width)
+    }
+
+    /// Pixel of zero on a horizontal chart, kept inside the plot.
+    fn zero_x(&self) -> f64 {
+        self.value_x(0.0).min(self.plot_width).max(0.0)
+    }
+
+    fn horizontal_span(&self, from: f64, to: f64) -> (f64, f64) {
+        (from.min(to), (to - from).abs())
+    }
+
+    fn draw_grouped_horizontal(
+        &self,
+        ug: &UGraphic,
+        bars: &[&ChartSeries],
+        colors: &[HColor],
+        range: Range<usize>,
+    ) {
+        let category_height = self.plot_height / self.category_count as f64;
+        let group_height = category_height * 0.8;
+        let bar_height = group_height / bars.len() as f64;
+        let group_offset = (category_height - group_height) / 2.0;
+        let style = merged(&self.skin, &queries::CHARTDIAG_BAR);
+        let stroke = UStroke::with_thickness(style.value(PName::LineThickness).as_double());
+        let line_color = color_of(&style, PName::LineColor);
+        for category in 0..self.category_count {
+            for index in range.clone() {
+                let Some(Some(value)) = bars[index].values.get(category).copied() else {
+                    continue;
+                };
+                let y =
+                    category as f64 * category_height + group_offset + index as f64 * bar_height;
+                let (x, width) = self.horizontal_span(self.zero_x(), self.value_x(value));
+                if bar_height > 0.0 && width > 0.0 {
+                    self.draw_rect(
+                        ug,
+                        &line_color,
+                        stroke,
+                        &colors[index],
+                        x,
+                        y,
+                        width,
+                        bar_height,
+                    );
+                }
+                if bars[index].show_labels {
+                    draw_label_horizontal(
+                        ug,
+                        &self.skin,
+                        value,
+                        x + width + 5.0,
+                        y + bar_height / 2.0,
+                        false,
+                    );
+                }
+            }
+        }
+    }
+
+    fn draw_stacked_horizontal(
+        &self,
+        ug: &UGraphic,
+        bars: &[&ChartSeries],
+        colors: &[HColor],
+        range: Range<usize>,
+    ) {
+        let category_height = self.plot_height / self.category_count as f64;
+        let style = merged(&self.skin, &queries::CHARTDIAG_BAR);
+        let bar_height = category_height * bar_width_ratio(&style);
+        let bar_offset = (category_height - bar_height) / 2.0;
+        let stroke = UStroke::with_thickness(style.value(PName::LineThickness).as_double());
+        let line_color = color_of(&style, PName::LineColor);
+        let tops = stack_tops(bars, false);
+        for category in 0..self.category_count {
+            let y = category as f64 * category_height + bar_offset;
+            for index in range.clone() {
+                let (Some(Some(value)), Some(Some(top))) = (
+                    bars[index].values.get(category).copied(),
+                    tops[index].get(category).copied(),
+                ) else {
+                    continue;
+                };
+                let (x, width) = self.horizontal_span(self.value_x(top - value), self.value_x(top));
+                if bar_height > 0.0 && width > 0.0 {
+                    self.draw_rect(
+                        ug,
+                        &line_color,
+                        stroke,
+                        &colors[index],
+                        x,
+                        y,
+                        width,
+                        bar_height,
+                    );
+                }
+                if bars[index].show_labels {
+                    // a negative segment has the positive ones on its right: its label goes on its left
+                    let negative = value < 0.0;
+                    let label_x = if negative { x - 5.0 } else { x + width + 5.0 };
+                    draw_label_horizontal(
+                        ug,
+                        &self.skin,
+                        value,
+                        label_x,
+                        y + bar_height / 2.0,
+                        negative,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Side-by-side bars of several series in each category (`drawGrouped`). Only the series in `range` are drawn;
+    /// every series keeps its slot.
+    pub(super) fn draw_grouped(
+        &self,
+        ug: &UGraphic,
+        bars: &[&ChartSeries],
+        colors: &[HColor],
+        range: Range<usize>,
+    ) {
         if self.category_count == 0 || bars.is_empty() {
+            return;
+        }
+        if self.horizontal {
+            self.draw_grouped_horizontal(ug, bars, colors, range);
             return;
         }
         let category_width = self.plot_width / self.category_count as f64;
@@ -145,7 +268,8 @@ impl BarRenderer {
         let style = merged(&self.skin, &queries::CHARTDIAG_BAR);
         let stroke = UStroke::with_thickness(style.value(PName::LineThickness).as_double());
         for category in 0..self.category_count {
-            for (index, s) in bars.iter().enumerate() {
+            for index in range.clone() {
+                let s = bars[index];
                 let color = &colors[index];
                 let Some(Some(value)) = s.values.get(category).copied() else {
                     continue;
@@ -168,9 +292,20 @@ impl BarRenderer {
         }
     }
 
-    /// Bars of several series piled on each other (`drawStacked`).
-    pub(super) fn draw_stacked(&self, ug: &UGraphic, bars: &[&ChartSeries], colors: &[HColor]) {
+    /// Bars of several series piled on each other (`drawStacked`). Only the series in `range` are drawn; the ones
+    /// before it still count, as they are under the others.
+    pub(super) fn draw_stacked(
+        &self,
+        ug: &UGraphic,
+        bars: &[&ChartSeries],
+        colors: &[HColor],
+        range: Range<usize>,
+    ) {
         if self.category_count == 0 || bars.is_empty() {
+            return;
+        }
+        if self.horizontal {
+            self.draw_stacked_horizontal(ug, bars, colors, range);
             return;
         }
         let category_width = self.plot_width / self.category_count as f64;
@@ -178,33 +313,34 @@ impl BarRenderer {
         let bar_width = category_width * bar_width_ratio(&style);
         let bar_offset = (category_width - bar_width) / 2.0;
         let stroke = UStroke::with_thickness(style.value(PName::LineThickness).as_double());
+        let line_color = color_of(&style, PName::LineColor);
+        let tops = stack_tops(bars, false);
         for category in 0..self.category_count {
-            let zero_y = self.plot_height
-                - (0.0 - self.axis.min) / (self.axis.max - self.axis.min) * self.plot_height;
-            let mut cumulative_positive_y = zero_y;
-            let mut cumulative_negative_y = zero_y;
-            for (index, s) in bars.iter().enumerate() {
-                let color = &colors[index];
-                let Some(Some(value)) = s.values.get(category).copied() else {
+            for index in range.clone() {
+                let (Some(Some(value)), Some(Some(top))) = (
+                    bars[index].values.get(category).copied(),
+                    tops[index].get(category).copied(),
+                ) else {
                     continue;
                 };
                 let x = category as f64 * category_width + bar_offset;
-                let top_y = value_y(value, &self.axis, self.plot_height);
-                let (y, bar_height) = if value < 0.0 {
-                    let bar_height = top_y - zero_y;
-                    let y = cumulative_negative_y;
-                    cumulative_negative_y += bar_height;
-                    (y, bar_height)
-                } else {
-                    let bar_height = zero_y - top_y;
-                    cumulative_positive_y -= bar_height;
-                    (cumulative_positive_y, bar_height)
-                };
-                let line_color = color_of(&style, PName::LineColor);
+                let base_y = value_y(top - value, &self.axis, self.plot_height);
+                let top_y = value_y(top, &self.axis, self.plot_height);
+                let y = base_y.min(top_y);
+                let bar_height = (base_y - top_y).abs();
                 if bar_height > 0.0 {
-                    self.draw_rect(ug, &line_color, stroke, color, x, y, bar_width, bar_height);
+                    self.draw_rect(
+                        ug,
+                        &line_color,
+                        stroke,
+                        &colors[index],
+                        x,
+                        y,
+                        bar_width,
+                        bar_height,
+                    );
                 }
-                if s.show_labels {
+                if bars[index].show_labels {
                     let label_y = if value < 0.0 {
                         y + bar_height + 5.0
                     } else {
@@ -236,19 +372,29 @@ impl BarRenderer {
     }
 }
 
-/// Value label of a horizontal bar, left aligned after the bar.
-fn draw_label_horizontal(ug: &UGraphic, skin: &SkinParam, value: f64, x: f64, y: f64) {
+/// Value label of a horizontal bar: it starts at `x`, or ends there when `ends_at_x`.
+fn draw_label_horizontal(
+    ug: &UGraphic,
+    skin: &SkinParam,
+    value: f64,
+    x: f64,
+    y: f64,
+    ends_at_x: bool,
+) {
     let black = HColor::BLACK;
     let fc = FontConfiguration::create(label_font(), black.clone(), black, None, 8);
     let text = super::format_value(value);
     let tb = text_block(skin, &text, &fc, HorizontalAlignment::Left);
     let dim = tb.calculate_dimension(ug.string_bounder());
     let label_y = y - dim.height / 2.0;
-    tb.draw(&ug.apply_translate(UTranslate::new(x, label_y)));
+    let label_x = if ends_at_x { x - dim.width } else { x };
+    tb.draw(&ug.apply_translate(UTranslate::new(label_x, label_y)));
 }
 
 /// Polyline through the values of a line series, optionally smoothed (`LineRenderer`).
 pub(super) struct LineRenderer {
+    pub(super) skin: Rc<SkinParam>,
+    pub(super) thickness: f64,
     pub(super) plot_width: f64,
     pub(super) plot_height: f64,
     pub(super) category_count: usize,
@@ -258,10 +404,36 @@ pub(super) struct LineRenderer {
 
 impl LineRenderer {
     pub(super) fn draw(&self, ug: &UGraphic, s: &ChartSeries, color: &HColor) {
+        self.draw_line(ug, s, color);
+        // the labels come last, so that the line does not cross them
+        if s.show_labels {
+            self.draw_labels(ug, s);
+        }
+    }
+
+    /// The value of each point above it (`drawLabels`).
+    fn draw_labels(&self, ug: &UGraphic, s: &ChartSeries) {
+        let count = match &s.x_values {
+            Some(_) => s.values.len(),
+            None => s.values.len().min(self.category_count),
+        };
+        let category_width = self.plot_width / self.category_count.max(1) as f64;
+        for (i, value) in s.values.iter().take(count).enumerate() {
+            let Some(value) = *value else { continue };
+            let x = match &s.x_values {
+                Some(xs) => self.x_axis.value_to_pixel(xs[i], 0.0, self.plot_width),
+                None => (i as f64 + 0.5) * category_width,
+            };
+            let y = value_y(value, &self.axis, self.plot_height);
+            draw_value_label(ug, &self.skin, value, x, y - 5.0);
+        }
+    }
+
+    fn draw_line(&self, ug: &UGraphic, s: &ChartSeries, color: &HColor) {
         if self.category_count == 0 && !s.has_explicit_x_values() {
             return;
         }
-        let stroke = UStroke::with_thickness(2.0);
+        let stroke = UStroke::with_thickness(self.thickness);
         if s.interpolate {
             let curves = natural_spline(&self.points(s));
             if let Some(first) = curves.first() {
@@ -432,56 +604,57 @@ pub(super) struct AreaRenderer {
 }
 
 impl AreaRenderer {
-    /// `baseline` holds the top of the areas drawn before this one.
+    /// `baseline` holds the top of the areas drawn before this one. A missing value breaks the area: each run of
+    /// present values is drawn on its own.
     pub(super) fn draw(
         &self,
         ug: &UGraphic,
         s: &ChartSeries,
         color: &HColor,
-        baseline: Option<&[f64]>,
+        baseline: Option<&[Option<f64>]>,
     ) {
         if self.category_count == 0 {
             return;
         }
-        let values: Vec<f64> = s.values.iter().map(|v| v.unwrap_or(0.0)).collect();
-        let count = values.len().min(self.category_count);
-        let category_width = self.plot_width / self.category_count as f64;
-        let top = |i: usize, value: f64| match baseline {
-            Some(b) if i < b.len() => b[i] + value,
-            _ => value,
-        };
-        let mut points = Vec::new();
-        for (i, value) in values.iter().take(count).enumerate() {
-            let x = (i as f64 + 0.5) * category_width;
-            points.push((x, self.y(top(i, *value))));
-        }
-        for i in (0..count).rev() {
-            let x = (i as f64 + 0.5) * category_width;
-            let base = match baseline {
-                Some(b) if i < b.len() => b[i],
-                _ => self.axis.min,
-            };
-            points.push((x, self.y(base)));
-        }
-        ug.apply_color(color.clone())
-            .apply_back_color(color.clone())
-            .draw(UPolygon::new(points));
-        let segments = values.len().min(self.category_count).saturating_sub(1);
-        for i in 0..segments {
-            let x1 = (i as f64 + 0.5) * category_width;
-            let y1 = self.y(top(i, values[i]));
-            let x2 = (i as f64 + 1.5) * category_width;
-            let y2 = self.y(top(i + 1, values[i + 1]));
+        let count = s.values.len().min(self.category_count);
+        let base = |i: usize| baseline.and_then(|b| b.get(i).copied().flatten());
+        let x = |i: usize| (i as f64 + 0.5) * self.plot_width / self.category_count as f64;
+        let mut first = 0;
+        while first < count {
+            let run: Vec<f64> = s.values[first..count].iter().map_while(|v| *v).collect();
+            if run.is_empty() {
+                first += 1;
+                continue;
+            }
+            let tops: Vec<(f64, f64)> = run
+                .iter()
+                .enumerate()
+                .map(|(k, v)| (x(first + k), self.y(base(first + k).unwrap_or(0.0) + v)))
+                .collect();
+            let mut points = tops.clone();
+            for k in (0..run.len()).rev() {
+                points.push((
+                    x(first + k),
+                    self.y(base(first + k).unwrap_or(self.axis.min)),
+                ));
+            }
             ug.apply_color(color.clone())
-                .apply_stroke(UStroke::with_thickness(2.0))
-                .apply_translate(UTranslate::new(x1, y1))
-                .draw(ULine::new(x2 - x1, y2 - y1));
+                .apply_back_color(color.clone())
+                .draw(UPolygon::new(points));
+            for pair in tops.windows(2) {
+                let (p1, p2) = (pair[0], pair[1]);
+                ug.apply_color(color.clone())
+                    .apply_stroke(UStroke::with_thickness(2.0))
+                    .apply_translate(UTranslate::new(p1.0, p1.1))
+                    .draw(ULine::new(p2.0 - p1.0, p2.1 - p1.1));
+            }
+            first += run.len();
         }
         if s.show_labels {
-            for (i, value) in values.iter().take(count).enumerate() {
-                let x = (i as f64 + 0.5) * category_width;
-                let y = self.y(top(i, *value));
-                draw_value_label(ug, &self.skin, *value, x, y - 8.0);
+            for (i, value) in s.values.iter().take(count).enumerate() {
+                let Some(value) = *value else { continue };
+                let y = self.y(base(i).unwrap_or(0.0) + value);
+                draw_value_label(ug, &self.skin, value, x(i), y - 8.0);
             }
         }
     }

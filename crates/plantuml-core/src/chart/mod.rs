@@ -5,6 +5,7 @@ mod data;
 mod renderer;
 #[cfg(test)]
 mod tests;
+mod ticks;
 
 use crate::command::common::HasBase;
 use crate::command::{create_system, CommandDiagram, CommandExecutionResult, ErrorUml, UmlSource};
@@ -468,7 +469,8 @@ impl ChartDiagram {
         if !axis.auto_scale {
             return axis.clone();
         }
-        let on_axis = |s: &&ChartSeries| (s.use_secondary_axis && self.y2_axis.is_some()) == secondary;
+        let on_axis =
+            |s: &&ChartSeries| (s.use_secondary_axis && self.y2_axis.is_some()) == secondary;
         let selected: Vec<&ChartSeries> = all.iter().filter(on_axis).collect();
         let bars: Vec<&ChartSeries> = selected
             .iter()
@@ -488,7 +490,9 @@ impl ChartDiagram {
         for s in selected {
             let (stack, k) = match s.series_type {
                 SeriesType::Area => (Some(&area_tops), area_k),
-                SeriesType::Bar if self.stack_mode == StackMode::Stacked => (Some(&bar_tops), bar_k),
+                SeriesType::Bar if self.stack_mode == StackMode::Stacked => {
+                    (Some(&bar_tops), bar_k)
+                }
                 _ => (None, 0),
             };
             match s.series_type {
@@ -796,7 +800,9 @@ impl ChartDiagram {
             ));
         }
         if let Some(key) = &key {
-            if let Some(error) = self.check_cartesian_keys(std::slice::from_ref(key), self.category_labels()) {
+            if let Some(error) =
+                self.check_cartesian_keys(std::slice::from_ref(key), self.category_labels())
+            {
                 return error;
             }
         }
@@ -851,7 +857,11 @@ fn stack_tops(series: &[&ChartSeries], areas: bool) -> Vec<Vec<Option<f64>>> {
                 tops.push(None);
                 continue;
             };
-            let totals = if areas || value >= 0.0 { &mut up } else { &mut down };
+            let totals = if areas || value >= 0.0 {
+                &mut up
+            } else {
+                &mut down
+            };
             while totals.len() <= i {
                 totals.push(0.0);
             }
@@ -859,6 +869,30 @@ fn stack_tops(series: &[&ChartSeries], areas: bool) -> Vec<Vec<Option<f64>>> {
             tops.push(Some(totals[i]));
         }
         result.push(tops);
+    }
+    result
+}
+
+/// The base of each area (`StackLayout.getAreaBaseline`): the top of the previous areas at the indexes where one of
+/// them has a value. `None` for the first area, which lies on the bottom of the plot.
+fn area_baselines(areas: &[&ChartSeries]) -> Vec<Option<Vec<Option<f64>>>> {
+    let mut totals: Vec<Option<f64>> = Vec::new();
+    let mut result = Vec::new();
+    for (k, s) in areas.iter().enumerate() {
+        let count = s.values.len();
+        result.push((k > 0).then(|| {
+            (0..count)
+                .map(|i| totals.get(i).copied().flatten())
+                .collect()
+        }));
+        for (i, v) in s.values.iter().enumerate() {
+            if totals.len() <= i {
+                totals.push(None);
+            }
+            if let Some(v) = v {
+                totals[i] = Some(totals[i].unwrap_or(0.0) + v);
+            }
+        }
     }
     result
 }
