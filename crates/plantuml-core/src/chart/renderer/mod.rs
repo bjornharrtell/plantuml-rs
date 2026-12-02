@@ -1,6 +1,7 @@
 //! Drawing of a chart: axes, grid, series, annotations and legend (`ChartRenderer`).
 
 mod series;
+pub(in crate::chart) use series::natural_spline;
 
 use super::{
     AnnotationX, ChartAnnotation, ChartAxis, ChartSeries, GridMode, LabelPosition, LegendPosition,

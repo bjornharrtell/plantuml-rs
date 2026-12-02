@@ -351,7 +351,7 @@ impl LineRenderer {
 }
 
 /// One cubic Bezier piece of a smoothed line.
-struct CubicPiece {
+pub(in crate::chart) struct CubicPiece {
     x0: f64,
     y0: f64,
     c1x: f64,
@@ -362,10 +362,21 @@ struct CubicPiece {
     y1: f64,
 }
 
+impl CubicPiece {
+    /// The y of the Bezier curve at `t` in 0..1.
+    pub(in crate::chart) fn y_at(&self, t: f64) -> f64 {
+        let u = 1.0 - t;
+        u * u * u * self.y0
+            + 3.0 * u * u * t * self.c1y
+            + 3.0 * u * t * t * self.c2y
+            + t * t * t * self.y1
+    }
+}
+
 /// Natural cubic spline through the points (`NaturalSpline.through`).
 ///
 /// Empty when the points are not strictly increasing in x.
-fn natural_spline(pts: &[(f64, f64)]) -> Vec<CubicPiece> {
+pub(in crate::chart) fn natural_spline(pts: &[(f64, f64)]) -> Vec<CubicPiece> {
     let n = pts.len();
     if n < 2 {
         return Vec::new();

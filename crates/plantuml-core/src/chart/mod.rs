@@ -141,6 +141,43 @@ impl ChartAxis {
         }
     }
 
+    /// A copy whose range is the smallest round range holding the data and 0, split into five intervals by the
+    /// automatic ticks (`ChartAxis.withNiceRange`).
+    pub fn with_nice_range(&self, data_min: f64, data_max: f64) -> Self {
+        const NICE_STEPS: [f64; 7] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0];
+        const TICK_INTERVALS: f64 = 5.0;
+        let with_range = |min: f64, max: f64| Self {
+            min,
+            max,
+            auto_scale: false,
+            ..self.clone()
+        };
+        let lo = data_min.min(0.0);
+        let hi = data_max.max(0.0);
+        if lo.is_nan() || hi.is_nan() {
+            return with_range(lo, hi);
+        }
+        if lo == hi {
+            return with_range(self.min, self.max);
+        }
+        let mut magnitude = 10f64.powf(((hi - lo) / TICK_INTERVALS).log10().floor() - 1.0);
+        if magnitude == 0.0 {
+            magnitude = f64::from_bits(1);
+        }
+        while !magnitude.is_infinite() {
+            for nice in NICE_STEPS {
+                let step = nice * magnitude;
+                let start = (lo / step).floor() * step;
+                let end = start + TICK_INTERVALS * step;
+                if end >= hi && !start.is_infinite() && !end.is_infinite() {
+                    return with_range(start, end);
+                }
+            }
+            magnitude *= 10.0;
+        }
+        with_range(lo, hi)
+    }
+
     pub fn has_custom_ticks(&self) -> bool {
         self.custom_ticks.as_ref().is_some_and(|t| !t.is_empty())
     }
@@ -342,6 +379,78 @@ impl ChartDiagram {
             .collect()
     }
 
+    /// The value axis as drawn: an automatic range is fitted to the values drawn against it (`getValueAxis`).
+    fn value_axis(&self, axis: &ChartAxis, secondary: bool) -> ChartAxis {
+        if !axis.auto_scale {
+            return axis.clone();
+        }
+        let on_axis = |s: &&ChartSeries| (s.use_secondary_axis && self.y2_axis.is_some()) == secondary;
+        let bars: Vec<&ChartSeries> = self
+            .series
+            .iter()
+            .filter(on_axis)
+            .filter(|s| s.series_type == SeriesType::Bar)
+            .collect();
+        let areas: Vec<&ChartSeries> = self
+            .series
+            .iter()
+            .filter(on_axis)
+            .filter(|s| s.series_type == SeriesType::Area)
+            .collect();
+        let bar_tops = stack_tops(&bars, false);
+        let area_tops = stack_tops(&areas, true);
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for s in self.series.iter().filter(on_axis) {
+            for (i, v) in s.values.iter().enumerate() {
+                let Some(value) = *v else { continue };
+                let reached = if s.series_type == SeriesType::Area {
+                    let k = areas.iter().position(|a| std::ptr::eq(*a, s)).unwrap_or(0);
+                    area_tops[k][i].unwrap_or(value)
+                } else if s.series_type == SeriesType::Bar && self.stack_mode == StackMode::Stacked {
+                    let k = bars.iter().position(|a| std::ptr::eq(*a, s)).unwrap_or(0);
+                    bar_tops[k][i].unwrap_or(value)
+                } else {
+                    value
+                };
+                min = min.min(reached);
+                max = max.max(reached);
+            }
+            if s.series_type == SeriesType::Line && s.interpolate {
+                let pts: Vec<(f64, f64)> = s
+                    .values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, v)| {
+                        let x = s.x_values.as_ref().map_or(i as f64, |xs| xs[i]);
+                        v.map(|v| (x, v))
+                    })
+                    .collect();
+                for piece in renderer::natural_spline(&pts) {
+                    for k in 1..32 {
+                        let y = piece.y_at(f64::from(k) / 32.0);
+                        min = min.min(y);
+                        max = max.max(y);
+                    }
+                }
+            }
+        }
+        if min > max {
+            return axis.clone();
+        }
+        if !secondary {
+            for a in &self.annotations {
+                let y = a.y_position;
+                min = min.min(y);
+                max = max.max(y);
+                if a.show_arrow && self.orientation == Orientation::Vertical {
+                    max = max.max(y + 0.25 * (y - min.min(0.0)));
+                }
+            }
+        }
+        axis.with_nice_range(min, max)
+    }
+
     fn renderer(&self, skin: &Rc<SkinParam>) -> ChartRenderer {
         let h_axis = self.h_axis();
         if self.orientation == Orientation::Horizontal {
@@ -381,8 +490,8 @@ impl ChartDiagram {
             x_axis_label_position: self.x_axis_label_position,
             series: self.plotted_series(),
             x_axis: h_axis,
-            y_axis: self.y_axis.clone(),
-            y2_axis: self.y2_axis.clone(),
+            y_axis: self.value_axis(&self.y_axis, false),
+            y2_axis: self.y2_axis.as_ref().map(|a| self.value_axis(a, true)),
             legend_position: self.legend_position,
             x_grid_mode: self.x_grid_mode,
             y_grid_mode: self.y_grid_mode,
@@ -518,16 +627,7 @@ impl ChartDiagram {
                 );
             }
         }
-        let secondary = series.use_secondary_axis && self.y2_axis.is_some();
-        let values: Vec<f64> = series.values.iter().flatten().copied().collect();
         self.series.push(series);
-        let axis = match (secondary, self.y2_axis.as_mut()) {
-            (true, Some(y2)) => y2,
-            _ => &mut self.y_axis,
-        };
-        for v in values {
-            axis.include_value(v);
-        }
         CommandExecutionResult::ok()
     }
 
@@ -562,6 +662,30 @@ impl ChartDiagram {
 }
 
 /// Applies the optional title and range of a `v-axis` or `h-axis` command.
+/// Where stacked values lie, in values (`StackLayout`): the top of each value, `None` for a missing one.
+fn stack_tops(series: &[&ChartSeries], areas: bool) -> Vec<Vec<Option<f64>>> {
+    let mut up: Vec<f64> = Vec::new();
+    let mut down: Vec<f64> = Vec::new();
+    let mut result = Vec::new();
+    for s in series {
+        let mut tops = Vec::new();
+        for (i, v) in s.values.iter().enumerate() {
+            let Some(value) = *v else {
+                tops.push(None);
+                continue;
+            };
+            let totals = if areas || value >= 0.0 { &mut up } else { &mut down };
+            while totals.len() <= i {
+                totals.push(0.0);
+            }
+            totals[i] += value;
+            tops.push(Some(totals[i]));
+        }
+        result.push(tops);
+    }
+    result
+}
+
 fn apply_range(axis: &mut ChartAxis, title: Option<&str>, min: Option<f64>, max: Option<f64>) {
     if let Some(t) = title {
         axis.title = t.to_string();
