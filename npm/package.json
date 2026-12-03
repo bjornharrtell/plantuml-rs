@@ -1,6 +1,6 @@
 {
   "name": "plantuml-rs",
-  "version": "0.5.7",
+  "version": "0.6.0",
   "description": "PlantUML renderer in WebAssembly: deterministic SVG from text, no Java, no Graphviz, no network",
   "license": "MIT",
   "repository": {

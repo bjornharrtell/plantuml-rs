@@ -5,11 +5,12 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
 ### Changed
 
 - Dependencies updated to their latest compatible versions (regex 1.13.2, zip 9.9.0, env_logger 0.11.12, and 19 others).
 - Minimum supported Rust version is 1.89, which `zip` requires; the `msrv` CI job checks it.
-
 - The port follows PlantUML `1.2026.11beta1` (upstream `84e23a12`) for the changes listed here.
 - Preprocessor: `$foo` and `foo` are the same variable.
 - Charts: an automatic value axis is fitted to its data, series are drawn in source order, the value axis widens for
@@ -20,7 +21,6 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 - Both ends of a self association reach the class when `skinparam groupInheritance` pads it (issue #3, upstream
   `c3aaab0a69`).
-
 - Embedded diagrams in deterministic mode; a tab indented first mindmap or WBS item; empty YAML list items; a tab in
   `left to right direction`; `&` notes beside messages in teoz; long package titles with `MaximumWidth`; redeclaring
   a `metaclass`, `protocol`, `struct`, `exception`, `stereotype` or `entity` after first use; horizontal grouped and
