@@ -117,6 +117,7 @@ fn full_symbol(
         Some(s) if s.eq_ignore_ascii_case("port") => (LeafType::Portin, None),
         Some(s) if s.eq_ignore_ascii_case("usecase") => (LeafType::Usecase, None),
         Some(s) if s.eq_ignore_ascii_case("usecase/") => (LeafType::UsecaseBusiness, None),
+        Some(s) if s.eq_ignore_ascii_case("state") => (LeafType::State, None),
         Some(s) if s.eq_ignore_ascii_case("circle") => (LeafType::Circle, None),
         Some(s) => (
             LeafType::Description,
@@ -140,6 +141,16 @@ fn execute_create_element_full(
     d: &mut ClassDiagram,
     loc: Option<crate::text::LineLocation>,
     arg: &RegexResult,
+) -> CommandExecutionResult {
+    execute_create_element(d, loc, arg, false)
+}
+
+/// `class_mode`: the element belongs to a class diagram, where the name is looked up in the diagram's namespaces.
+fn execute_create_element(
+    d: &mut ClassDiagram,
+    loc: Option<crate::text::LineLocation>,
+    arg: &RegexResult,
+    class_mode: bool,
 ) -> CommandExecutionResult {
     let mut code_raw = arg.get_lazzy("CODE", 0).unwrap_or("").to_string();
     let mut display_raw = arg.get_lazzy("DISPLAY", 0).map(str::to_string);
@@ -188,7 +199,7 @@ fn execute_create_element_full(
         Some(id) => id,
         None => return CommandExecutionResult::error("Bad name"),
     };
-    let quark = match d.cuca.quark_in_context(false, &id) {
+    let quark = match d.cuca.quark_in_context(class_mode, &id) {
         Ok(q) => q,
         Err((m, s)) => return CommandExecutionResult::error_with_score(m, s),
     };
@@ -249,6 +260,58 @@ fn create_element_full() -> Cmd {
         SingleLineCommand::new(
             create_element_full_pattern(),
             |d: &mut ClassDiagram, loc, arg, _| execute_create_element_full(d, loc, arg),
+        )
+        .forbid_text(forbidden_line),
+    )
+}
+
+/// The declaration of an element of another diagram type in a class diagram (`CommandCreateElementFull2`):
+/// the keyword is required, and the line is refused until `allowmixing` is given. `mix_prefix` is the
+/// `mix_rectangle` form, which needs no `allowmixing`.
+fn create_element_class_pattern(mix_prefix: bool) -> IRegex {
+    let mut parts = vec![IRegex::start()];
+    if mix_prefix {
+        parts.push(IRegex::leaf("mix_"));
+    }
+    parts.push(IRegex::named("SYMBOL", &format!("(state|{ALL_TYPES})")));
+    parts.push(IRegex::space_one_or_more());
+    parts.push(IRegex::or(vec![
+        IRegex::named("CODE1", CODE_WITH_QUOTE),
+        IRegex::group(vec![
+            IRegex::named("DISPLAY2", DISPLAY),
+            crate::stereo::optional_pattern("STEREOTYPE2"),
+            IRegex::leaf("as"),
+            IRegex::space_one_or_more(),
+            IRegex::named("CODE2", CODE),
+        ]),
+    ]));
+    parts.push(IRegex::space_zero_or_more());
+    parts.push(IRegex::named("TAGS1", &format!("{}?", tags_pattern())));
+    parts.push(crate::stereo::optional_pattern("STEREOTYPE"));
+    parts.push(IRegex::named("TAGS2", &format!("{}?", tags_pattern())));
+    parts.push(IRegex::space_zero_or_more());
+    parts.push(crate::url::optional());
+    parts.push(IRegex::space_zero_or_more());
+    parts.push(back_color().regex());
+    parts.push(IRegex::end());
+    IRegex::concat(parts)
+}
+
+/// `Use 'allowmixing' if you want to mix classes and other UML elements.`
+pub(crate) fn create_element_for_class(mix_prefix: bool) -> Cmd {
+    Box::new(
+        SingleLineCommand::new(
+            create_element_class_pattern(mix_prefix),
+            move |d: &mut ClassDiagram, loc, arg, _| {
+                if !mix_prefix && !d.is_allow_mixing() {
+                    // scored above the plain syntax error the other diagram types report for the same line
+                    return CommandExecutionResult::error_with_score(
+                        "Use 'allowmixing' if you want to mix classes and other UML elements.",
+                        1,
+                    );
+                }
+                execute_create_element(d, loc, arg, true)
+            },
         )
         .forbid_text(forbidden_line),
     )

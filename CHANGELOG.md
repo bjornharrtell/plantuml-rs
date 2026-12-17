@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+### Fixed
+
+- `allowmixing` in a class diagram accepts elements of other diagram types (`rectangle`, `component`, `actor`, `state`...), and `mix_` prefixed ones; without `allowmixing` the line is refused with PlantUML's message (#6).
+
 ## [0.6.0] - 2026-12-03
 
 ### Changed

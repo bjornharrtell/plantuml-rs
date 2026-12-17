@@ -1448,6 +1448,11 @@ pub fn commands() -> Vec<Cmd> {
     cmds.extend(super::commands_group::commands());
     cmds.push(create_class_multi());
     cmds.push(create_class_single());
+    // elements of other diagram types, after the class keywords that share their names (`interface`, `entity`...)
+    cmds.push(crate::descdiagram::commands::create_element_for_class(
+        false,
+    ));
+    cmds.push(crate::descdiagram::commands::create_element_for_class(true));
     cmds.extend(super::commands_note::floating_commands());
     cmds.push(end_package());
     cmds.push(link_class());

@@ -59,6 +59,9 @@ pub(crate) fn create_entity_image(
             };
             image
         }
+        // an element of another diagram type in a class diagram (`allowmixing`) keeps its own drawing
+        Some(crate::abel::LeafType::State) => super::image_state::state_image(entity, cuca, skin)
+            .unwrap_or(Rc::new(EntityImageSimpleEmpty)),
         // a component link label drawn as a node (`EntityImageTransitionLabel`)
         Some(crate::abel::LeafType::StateTransitionLabel) => Rc::new(
             super::image_state::EntityImageTransitionLabel::new(entity, cuca, skin),
